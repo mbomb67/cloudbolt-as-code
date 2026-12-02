@@ -426,7 +426,8 @@ def tag_instance_and_volumes(sb):
 # ---------------------------------------------------------------------------
 
 def gpu_quota(sb):
-    """(quota_vcpus, used_vcpus) for Running On-Demand G and VT instances.
+    """(quota_vcpus, used_vcpus) for Running On-Demand G and VT instances,
+    or (None, None) when the handler may not call servicequotas:GetServiceQuota.
 
     get_service_quota returns the applied value and raises NoSuchResource when
     the account never changed it; then the AWS default applies. Usage is the
@@ -438,7 +439,12 @@ def gpu_quota(sb):
     try:
         quota = sq.get_service_quota(ServiceCode="ec2", QuotaCode=G_QUOTA_CODE)["Quota"]["Value"]
     except ClientError as exc:
-        if exc.response["Error"]["Code"] != "NoSuchResourceException":
+        code = exc.response["Error"]["Code"]
+        if code in ("AccessDeniedException", "AccessDenied"):
+            # The handler may not read quotas; EC2 still enforces the quota
+            # when the instance starts.
+            return None, None
+        if code != "NoSuchResourceException":
             raise
         quota = sq.get_aws_default_service_quota(ServiceCode="ec2", QuotaCode=G_QUOTA_CODE)["Quota"]["Value"]
     used = 0
@@ -478,7 +484,7 @@ def offered_in_zone(sb, instance_type, zone):
 
 def check_gpu_change(sb, target):
     """Refuse a change that cannot start: unknown size, not offered in the zone,
-    or over the vCPU quota. Returns (current_type, zone)."""
+    or over the vCPU quota. Returns (current_type, zone, quota note)."""
     if target not in GPU_TYPES:
         raise SandboxError("Unknown GPU size %s; choose one of %s." % (target, ", ".join(GPU_TYPES)))
     inst = sb.instance()
@@ -489,6 +495,8 @@ def check_gpu_change(sb, target):
     if not offered_in_zone(sb, target, zone):
         raise SandboxError("%s is not offered in %s, the sandbox's availability zone." % (target, zone))
     quota, used = gpu_quota(sb)
+    if quota is None:
+        return current, zone, "quota not readable by the handler; EC2 checks it at start"
     running = inst["State"]["Name"] in ("pending", "running")
     current_vcpus = GPU_TYPES.get(current, {}).get("vcpus", 0) if running else 0
     need = used - current_vcpus + GPU_TYPES[target]["vcpus"]
@@ -498,7 +506,7 @@ def check_gpu_change(sb, target):
             "%s of %s are in use (including this sandbox). Request a quota increase "
             "or choose a smaller size." % (target, GPU_TYPES[target]["vcpus"], used, quota)
         )
-    return current, zone
+    return current, zone, "%s of %s G-instance vCPUs in use" % (used, quota)
 
 
 def wait_for_ssm(sb, timeout=900):
@@ -525,8 +533,8 @@ def change_instance_type(sb, target, progress):
     https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyInstanceAttribute.html
     """
     ec2 = sb.ec2
-    current, _zone = check_gpu_change(sb, target)
-    progress("Stopping %s (%s)..." % (sb.instance_id, current))
+    current, _zone, quota_note = check_gpu_change(sb, target)
+    progress("Preflight passed (%s). Stopping %s (%s)..." % (quota_note, sb.instance_id, current))
     ec2.stop_instances(InstanceIds=[sb.instance_id])
     ec2.get_waiter("instance_stopped").wait(
         InstanceIds=[sb.instance_id], WaiterConfig={"Delay": 10, "MaxAttempts": 90}

@@ -52,7 +52,7 @@ def generate_options_for_rag_gpu_instance_type(resource=None, **kwargs):
         label = "%s: %s, %s vCPU" % (itype, spec["label"], spec["vcpus"])
         if itype == current:
             label += " (current)"
-        elif quota is not None:
+        elif quota is not None and used is not None:
             current_vcpus = rag.GPU_TYPES.get(current, {}).get("vcpus", 0)
             free = quota - used + current_vcpus
             if spec["vcpus"] > free:
