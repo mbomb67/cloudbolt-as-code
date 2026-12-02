@@ -1,0 +1,19 @@
+{
+    "description": "Adds a Sandbox tab to AI RAG Sandbox resources with the chat link, GPU, document and lease figures, endpoints, ingestion status, access details, and an upload form that sends documents to the sandbox's bucket and runs Add Documents.",
+    "enabled": true,
+    "icon_url": "",
+    "id": "XUI-xiz7q9j3",
+    "label": "AI RAG Sandbox",
+    "last_updated": "2026-12-02",
+    "maximum_version_required": "",
+    "minimum_version_required": "8.6",
+    "name": "rag_sandbox_tab",
+    "package_contents": [
+        "__init__.py",
+        "views.py",
+        "urls.py",
+        "templates/rag_sandbox_tab.html",
+        "templates/rag_sandbox_assets.html"
+    ],
+    "version": ""
+}

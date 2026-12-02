@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Installs Ollama, Qdrant and Open WebUI on the GPU server over SSM, pulls the models, creates the owner's account and the cited-answers assistant, and confirms the GPUs.",
+    "id": "OHK-j4yv7gxw",
+    "max_retries": 0,
+    "name": "Install AI RAG Stack",
+    "resource_technologies": [],
+    "script_filename": "OHK-j4yv7gxw_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

@@ -1,0 +1,47 @@
+{% comment %}
+  Scoped styles for the Sandbox tab. Colors come from CloudBolt's theme tokens
+  (Bootstrap 5), so light and dark themes apply without a mode branch. Cards
+  use a 6% text-color overlay with a 20% border, are as wide as their content
+  and sit at the left; headers and rows are unframed.
+{% endcomment %}
+<style>
+  .rgs {
+    --rgs-card: color-mix(in srgb, var(--bs-body-color, #212529) 6%, transparent);
+    --rgs-line: color-mix(in srgb, var(--bs-body-color, #212529) 20%, transparent);
+    --rgs-rule: color-mix(in srgb, var(--bs-body-color, #212529) 13%, transparent);
+    --rgs-muted: color-mix(in srgb, var(--bs-body-color, #212529) 62%, transparent);
+    --rgs-primary: var(--bs-primary, #0d6efd);
+    --rgs-ok: var(--bs-success, #198754);
+    --rgs-warn: var(--bs-warning, #ffc107);
+    --rgs-bad: var(--bs-danger, #dc3545);
+    color: var(--bs-body-color, #212529);
+    padding: 4px 0 24px;
+  }
+  .rgs .rgs-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 22px; }
+  .rgs .rgs-title { font-size: 22px; font-weight: 800; margin: 0; }
+  .rgs .rgs-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 12px; font-size: 12.5px; font-weight: 700; border: 1px solid var(--rgs-line); background: var(--rgs-card); }
+  .rgs .rgs-pill.ok { color: var(--rgs-ok); border-color: color-mix(in srgb, var(--rgs-ok) 45%, transparent); }
+  .rgs .rgs-pill.live { color: var(--rgs-primary); border-color: color-mix(in srgb, var(--rgs-primary) 45%, transparent); }
+  .rgs .rgs-head .btn { margin-left: auto; }
+  .rgs .rgs-cards { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
+  .rgs .rgs-card { background: var(--rgs-card); border: 1px solid var(--rgs-line); border-radius: 12px; padding: 18px 24px; max-width: 100%; min-width: 0; }
+  .rgs .rgs-card-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rgs-muted); margin-bottom: 6px; white-space: nowrap; }
+  .rgs .rgs-big { font-size: 24px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
+  .rgs .rgs-small { font-size: 12.5px; color: var(--rgs-muted); margin-top: 4px; }
+  .rgs .rgs-big.ok { color: var(--rgs-ok); }
+  .rgs .rgs-big.warn { color: color-mix(in srgb, var(--rgs-warn) 80%, var(--bs-body-color, #212529)); }
+  .rgs .rgs-big.bad { color: var(--rgs-bad); }
+  .rgs .rgs-sec { margin-bottom: 26px; }
+  .rgs .rgs-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rgs-muted); margin-bottom: 8px; }
+  .rgs .rgs-rows { display: block; margin: 0; }
+  .rgs .rgs-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 9px 0; border-bottom: 1px solid var(--rgs-rule); }
+  .rgs .rgs-row:last-child { border-bottom: 0; }
+  .rgs .rgs-row .k { flex: 0 0 220px; font-size: 13px; font-weight: 600; color: var(--rgs-muted); }
+  .rgs .rgs-row .v { flex: 1 1 280px; min-width: 0; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .rgs .rgs-row .v .btn { margin-left: 8px; padding: 0 8px; font-size: 12px; }
+  .rgs .rgs-hint { font-size: 12.5px; color: var(--rgs-muted); font-weight: 400; margin-top: 3px; }
+  .rgs .rgs-upload { background: var(--rgs-card); border: 1px solid var(--rgs-line); border-radius: 12px; padding: 18px 24px; max-width: 640px; }
+  .rgs .rgs-msg { margin-top: 12px; font-size: 13.5px; font-weight: 600; }
+  .rgs .rgs-msg.bad { color: var(--rgs-bad); }
+  .rgs .rgs-msg.ok { color: var(--rgs-ok); }
+</style>
