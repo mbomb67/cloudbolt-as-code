@@ -583,10 +583,23 @@ def terminate_instance(sb, progress):
             raise
         return "already gone"
     progress("Terminating %s..." % sb.instance_id)
-    sb.ec2.get_waiter("instance_terminated").wait(
-        InstanceIds=[sb.instance_id], WaiterConfig={"Delay": 10, "MaxAttempts": 90}
-    )
-    return "terminated"
+    # Poll instead of the instance_terminated waiter, which gives up at once
+    # on an instance that is still stopping (for example mid-resize).
+    deadline = time.time() + 1200
+    state = "unknown"
+    while time.time() < deadline:
+        try:
+            state = sb.instance()["State"]["Name"]
+        except ClientError as exc:
+            if _code(exc) == "InvalidInstanceID.NotFound":
+                return "terminated"
+            raise
+        if state == "terminated":
+            return "terminated"
+        if state == "stopped":
+            sb.ec2.terminate_instances(InstanceIds=[sb.instance_id])
+        time.sleep(10)
+    raise SandboxError("Instance %s is still %s after 20 minutes." % (sb.instance_id, state))
 
 
 def delete_tagged_volumes(sb):
