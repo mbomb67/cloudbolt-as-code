@@ -128,6 +128,7 @@
       "plugins/OHK-j4yv7gxw",
       "plugins/OHK-rd3pnbf7",
       "resource_actions/RSA-2a66jhvb",
+      "resource_actions/RSA-ekq0mwen",
       "resource_actions/RSA-kc2ct2uo",
       "resource_actions/RSA-vacor23z",
       "resource_actions/RSA-xitxxlpy"
@@ -2449,6 +2450,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-kx7mdgva"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-4dimgncn",
+    "type": "plugins",
+    "name": "Ask AI RAG Sandbox",
+    "description": "Asks the sandbox's assistant one question through Open WebUI's OpenAI-compatible API and returns the answer with the documents it cited.",
+    "path": "plugins/OHK-4dimgncn",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-ekq0mwen"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -6068,6 +6084,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-ekq0mwen",
+    "type": "resource_actions",
+    "name": "Ask a Question",
+    "description": "Asks the sandbox's assistant one question through Open WebUI's OpenAI-compatible API and returns the answer with the documents it cited.",
+    "path": "resource_actions/RSA-ekq0mwen",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-4dimgncn"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-f7wb11ny",
     "type": "resource_actions",
     "name": "List Access",
@@ -7233,6 +7264,7 @@
     "used_by": [
       "plugins/OHK-1trxn0x6",
       "plugins/OHK-qxwh02ue",
+      "plugins/OHK-4dimgncn",
       "plugins/OHK-sg04eyy0",
       "plugins/OHK-rd3pnbf7",
       "plugins/OHK-oxzu7qfp",

@@ -94,6 +94,13 @@
             },
             "enabled": true,
             "label": "Add Documents"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-ekq0mwen"
+            },
+            "enabled": true,
+            "label": "Ask a Question"
         }
     ],
     "metadata_version": "2026.1.0",

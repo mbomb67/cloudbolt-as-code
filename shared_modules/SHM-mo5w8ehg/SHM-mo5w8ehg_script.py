@@ -840,7 +840,7 @@ volumes:
 # the host network. Prints exactly one line "RAG_RESULT <json>".
 CTL_PY = r'''#!/usr/bin/env python3
 # AI RAG Sandbox control script. Commands: bootstrap, ingest, add-user,
-# status, api-paths. Argument 2 is a base64 JSON payload.
+# ask, status, api-paths. Argument 2 is a base64 JSON payload.
 import base64, datetime, json, mimetypes, os, re, secrets, string, sys, time
 import requests
 
@@ -1185,6 +1185,33 @@ def ingest(api, payload):
     return status
 
 
+def ask(api, question):
+    """One question to the Sandbox Assistant through Open WebUI's
+    OpenAI-compatible API, with the documents it cited."""
+    body = dict(model=ENV['ASSISTANT_ID'], messages=[dict(role='user', content=question)], stream=False)
+    data = api.call('POST', '/api/chat/completions', json=body, timeout=900)
+    try:
+        answer = data['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError):
+        answer = str(data)[:2000]
+    sources = []
+    records = []
+    if isinstance(data, dict):
+        for key in ('sources', 'citations'):
+            records.extend(data.get(key) or [])
+    for src in records:
+        if not isinstance(src, dict):
+            continue
+        origin = src.get('source') or dict()
+        names = [origin.get('name')] + [m.get('name') or m.get('source') for m in (src.get('metadata') or [])
+                                         if isinstance(m, dict)]
+        for name in names:
+            if name and name not in sources:
+                sources.append(name)
+    return dict(answer=answer, sources=sources,
+                response_keys=sorted(data.keys()) if isinstance(data, dict) else [])
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
     payload = json.loads(base64.b64decode(sys.argv[2]).decode()) if len(sys.argv) > 2 else dict()
@@ -1214,6 +1241,8 @@ def main():
     if cmd == 'ingest':
         status = ingest(api, payload)
         out(dict(ok=status['state'] != 'failed', **status), 0 if status['state'] != 'failed' else 1)
+    if cmd == 'ask':
+        out(dict(ok=True, **ask(api, payload['question'])))
     if cmd == 'status':
         kb = find_kb(api)
         users = [u.get('email') for u in list_users(api) if u.get('email') != ENV['ADMIN_EMAIL']]

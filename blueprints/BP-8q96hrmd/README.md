@@ -22,6 +22,7 @@ Build items after the server: **Configure Sandbox Access** (bucket whose policy 
 - **Change GPU Size**: checks the zone offers the type and the G-instance vCPU quota fits, stops, changes the type, starts (restores the old type if the start fails), confirms with `nvidia-smi`, updates the server's CPU, memory and rate.
 - **Extend Lease**: moves `expiration_date` out by 1 to 90 days.
 - **Add Documents**: optional URLs, fetched by the sandbox; then ingests every new or changed object in the bucket. The Sandbox tab's upload button puts files in the bucket and runs this action.
+- **Ask a Question**: one question to the Sandbox Assistant through Open WebUI's OpenAI-compatible API; the job output has the answer and the documents it cited.
 - **Delete**: the teardown terminates the instance and deletes volumes, security group, bucket and IAM role and profile, then queries the tag `cloudbolt-rag-sandbox=<resource id>` (EC2 tag filters, S3 and IAM by name, and the Resource Groups Tagging API when the handler may call `tag:GetResources`) and fails unless it finds zero orphans.
 
 All actions are standard resource actions, so the existing ServiceNow integration records them like any other.
