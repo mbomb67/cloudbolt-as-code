@@ -37,6 +37,7 @@ from shared_modules.jupyterhub_workspace import (
     SIZES,
     HubError,
     client_for_env,
+    delete_user_if_unused,
     ensure_custom_fields,
     hub_env_options,
     hub_environments_for_group,
@@ -135,8 +136,29 @@ def run(job, resource, **kwargs):
                 "or retire the existing one first."
             )
 
+    except HubError as exc:
+        logger.exception("Notebook workspace build failed")
+        return "FAILURE", "", str(exc)
+
+    # ---- Record the identity first, so Retire and discovery can find this
+    # workspace even if the start below fails or is still running.
+    resource.name = f"{owner}/{ws}"
+    resource.save()
+    resource.set_value_for_custom_field(F_KEY, f"{env.id}:{owner}/{ws}")
+    resource.set_value_for_custom_field(F_ENV, env.id)
+    resource.set_value_for_custom_field(F_OWNER, owner)
+    resource.set_value_for_custom_field(F_NAME, ws)
+    resource.set_value_for_custom_field(F_SIZE, size)
+    resource.set_value_for_custom_field(F_STATE, "starting")
+    resource.set_value_for_custom_field(F_COLLABORATORS, "")
+    if resource.get_value_for_custom_field(F_CREATED_USERS) is None:
+        resource.set_value_for_custom_field(F_CREATED_USERS, "")
+
+    created = False
+    try:
         # ---- Hub user ---------------------------------------------------
         if client.create_user(owner):
+            created = True
             set_progress(f"Created hub user '{owner}'.")
             record_created_user(resource, owner)
         else:
@@ -149,20 +171,18 @@ def run(job, resource, **kwargs):
         client.wait_for_state(owner, ws, {"ready"}, READY_TIMEOUT_SECONDS)
     except HubError as exc:
         logger.exception("Notebook workspace build failed")
+        # Best effort: leave nothing behind on the hub, so the same name can be ordered again.
+        try:
+            client.remove_server(owner, ws)
+            client.wait_for_state(owner, ws, {"absent"}, 300)
+            if created:
+                delete_user_if_unused(client, owner)
+        except Exception as cleanup_exc:
+            logger.warning("Cleanup after the failed build did not finish: %s", cleanup_exc)
+        resource.set_value_for_custom_field(F_STATE, "failed")
         return "FAILURE", "", str(exc)
 
-    # ---- Record on the resource -----------------------------------------
-    resource.name = f"{owner}/{ws}"
-    resource.save()
-    resource.set_value_for_custom_field(F_KEY, f"{env.id}:{owner}/{ws}")
-    resource.set_value_for_custom_field(F_ENV, env.id)
-    resource.set_value_for_custom_field(F_OWNER, owner)
-    resource.set_value_for_custom_field(F_NAME, ws)
-    resource.set_value_for_custom_field(F_SIZE, size)
     resource.set_value_for_custom_field(F_STATE, "ready")
-    resource.set_value_for_custom_field(F_COLLABORATORS, "")
-    if resource.get_value_for_custom_field(F_CREATED_USERS) is None:
-        resource.set_value_for_custom_field(F_CREATED_USERS, "")
     try:
         info = refresh_resource(resource, client)
     except HubError as exc:

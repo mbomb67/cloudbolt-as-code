@@ -302,11 +302,18 @@ class HubClient:
 
         DELETE /users/{name}/servers/{server_name} answers 204 or 202.
         """
-        response = self._request("DELETE", f"/users/{_quote(owner)}/servers/{_quote(ws)}", (202, 204, 400, 404))
-        if response.status_code == 400:
+        path = f"/users/{_quote(owner)}/servers/{_quote(ws)}"
+        for attempt in range(2):
+            response = self._request("DELETE", path, (202, 204, 400, 404))
+            if response.status_code != 400:
+                return
             text = _error_text(response)
-            if "not running" not in text and "pending stop" not in text:
+            if "not running" in text or "pending stop" in text:
+                return
+            if "pending" not in text or attempt:
                 raise HubError(f"The hub would not stop the workspace: {text}")
+            # Still starting: let the spawn settle, then stop it.
+            self.wait_for_state(owner, ws, {"ready", "stopped", "absent"}, 900)
 
     def remove_server(self, owner, ws):
         """Stop and remove the named server and its shares. False when it was already gone.
@@ -322,9 +329,10 @@ class HubClient:
             if response.status_code != 400:
                 return True
             text = _error_text(response)
-            if "pending stop" not in text or attempt:
+            if "pending" not in text or attempt:
                 raise HubError(f"The hub would not remove the workspace: {text}")
-            self.wait_for_state(owner, ws, {"stopped", "absent"}, 120)
+            # Still starting or stopping: wait until it settles, then remove it.
+            self.wait_for_state(owner, ws, {"ready", "stopped", "absent"}, 900)
         return True
 
     def wait_for_state(self, owner, ws, wanted, timeout, progress=set_progress):
@@ -347,7 +355,7 @@ class HubClient:
                 return server
             if state in ("starting", "ready"):
                 seen_active = True
-            elif "ready" in wanted:
+            elif "ready" in wanted and state in ("stopped", "absent"):
                 idle_polls += 1
                 if seen_active or idle_polls >= 3:
                     raise HubError(
