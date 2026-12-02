@@ -1103,7 +1103,11 @@ def fetch_urls(client, urls):
             raise ApiError('Only http and https URLs are allowed: %s' % url)
         r = requests.get(url, stream=True, timeout=300)
         r.raise_for_status()
-        key = 'uploads/' + safe_name(url.split('?')[0])
+        name = safe_name(url.split('?')[0].rstrip('/'))
+        if not os.path.splitext(name)[1] or os.path.splitext(name)[1].lstrip('.').isdigit():
+            ctype = (r.headers.get('Content-Type') or '').split(';')[0].strip()
+            name += mimetypes.guess_extension(ctype) or ''
+        key = 'uploads/' + name
         client.upload_fileobj(r.raw, ENV['S3_BUCKET'], key)
         added.append(key)
     return added
