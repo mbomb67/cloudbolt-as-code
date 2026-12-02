@@ -82,6 +82,28 @@
     ]
   },
   {
+    "id": "BP-4zak747g",
+    "type": "blueprints",
+    "name": "Notebook Workspace",
+    "description": "Gives a user a named JupyterHub workspace with its own persistent disk at a chosen size, which they can share with members of their group.",
+    "path": "blueprints/BP-4zak747g",
+    "readme": "blueprints/BP-4zak747g/README.md",
+    "uses": [
+      "plugins/OHK-3io1n6pg",
+      "plugins/OHK-3s2vm6ot",
+      "plugins/OHK-4e9u85zs",
+      "resource_actions/RSA-e87e6021",
+      "resource_actions/RSA-fw0i0xk4",
+      "resource_actions/RSA-giabsvam",
+      "resource_actions/RSA-xis76lrw",
+      "resource_actions/RSA-zs56hs8m"
+    ],
+    "used_by": [],
+    "packages": [
+      "packages/PKG-83dtzu5j"
+    ]
+  },
+  {
     "id": "BP-5pei9cno",
     "type": "blueprints",
     "name": "Azure Cross-Tenant Subscription",
@@ -503,6 +525,7 @@
       "plugins/OHK-u4k6dg46",
       "plugins/OHK-vdr6oo2z",
       "resource_actions/RSA-0g4pfrde",
+      "resource_actions/RSA-1ccrpg7a",
       "resource_actions/RSA-5c06txyi",
       "resource_actions/RSA-76jmctg6",
       "resource_actions/RSA-d3y9kiq0",
@@ -680,6 +703,20 @@
     "enabled": true,
     "packages": [
       "packages/PKG-gqw2jqgj"
+    ]
+  },
+  {
+    "id": "XUI-44erx791",
+    "type": "extensions",
+    "name": "Notebook Workspace",
+    "description": "Adds a Workspace tab to Notebook Workspace resources with the live state, size, owner, collaborators and an Open workspace button, plus the Start, Stop, Change size and collaborator actions.",
+    "path": "extensions/XUI-44erx791",
+    "readme": "extensions/XUI-44erx791/README.md",
+    "uses": [],
+    "used_by": [],
+    "enabled": true,
+    "packages": [
+      "packages/PKG-83dtzu5j"
     ]
   },
   {
@@ -1784,6 +1821,22 @@
     ]
   },
   {
+    "id": "PKG-83dtzu5j",
+    "type": "packages",
+    "name": "Notebook Workspaces",
+    "description": "Notebook workspaces on JupyterHub: the Notebook Workspace blueprint with its collaborator, size, start and stop actions, the Workspace tab, and the Manage JupyterHub action that installs a hub on an EKS cluster.",
+    "path": "packages/PKG-83dtzu5j",
+    "readme": "packages/PKG-83dtzu5j/README.md",
+    "uses": [],
+    "used_by": [],
+    "version": "1.0.0",
+    "contents": [
+      "blueprints/BP-4zak747g",
+      "extensions/XUI-44erx791",
+      "resource_actions/RSA-1ccrpg7a"
+    ]
+  },
+  {
     "id": "PKG-bo8ensty",
     "type": "packages",
     "name": "AWS EKS",
@@ -2343,6 +2396,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-3io1n6pg",
+    "type": "plugins",
+    "name": "Retire Notebook Workspace",
+    "description": "Removes the workspace and its storage from the hub, deletes hub users CloudBolt created that have nothing left, and confirms the storage is gone.",
+    "path": "plugins/OHK-3io1n6pg",
+    "readme": "plugins/OHK-3io1n6pg/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-3kp5czyb",
     "type": "plugins",
     "name": "List Blob Containers",
@@ -2352,6 +2420,21 @@
     "uses": [],
     "used_by": [
       "resource_actions/RSA-h93k53ld"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-3s2vm6ot",
+    "type": "plugins",
+    "name": "Discover Notebook Workspaces",
+    "description": "Imports every named workspace on each notebook hub as a Notebook Workspace resource and retires tracked ones only when the hub confirms they are gone.",
+    "path": "plugins/OHK-3s2vm6ot",
+    "readme": "plugins/OHK-3s2vm6ot/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -2367,6 +2450,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-kx7mdgva"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-4e9u85zs",
+    "type": "plugins",
+    "name": "Create Notebook Workspace",
+    "description": "Creates the owner's hub user if needed, starts a named JupyterHub workspace at the chosen size, and records its URL, state and size on the resource.",
+    "path": "plugins/OHK-4e9u85zs",
+    "readme": "plugins/OHK-4e9u85zs/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -2672,6 +2770,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-7f3062r6",
+    "type": "plugins",
+    "name": "Stop Notebook Workspace",
+    "description": "Stops a running workspace and keeps its disk so it can be started again.",
+    "path": "plugins/OHK-7f3062r6",
+    "readme": "plugins/OHK-7f3062r6/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "resource_actions/RSA-e87e6021"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-7fxxufkt",
     "type": "plugins",
     "name": "Create Windows App Folders",
@@ -2739,6 +2852,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-ehxck39g"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-8eaxvch3",
+    "type": "plugins",
+    "name": "Start Notebook Workspace",
+    "description": "Starts a stopped workspace with its current size and waits until it is ready.",
+    "path": "plugins/OHK-8eaxvch3",
+    "readme": "plugins/OHK-8eaxvch3/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "resource_actions/RSA-zs56hs8m"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -2867,6 +2995,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-fa7r7cg7"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-9h3bj2u3",
+    "type": "plugins",
+    "name": "Remove Notebook Collaborator",
+    "description": "Stops sharing the workspace with a collaborator and deletes their hub user when CloudBolt created it and it has nothing else.",
+    "path": "plugins/OHK-9h3bj2u3",
+    "readme": "plugins/OHK-9h3bj2u3/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "resource_actions/RSA-xis76lrw"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -4775,6 +4918,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-tc3rt3wb",
+    "type": "plugins",
+    "name": "Add Notebook Collaborator",
+    "description": "Shares the workspace with a member of the owning group, creating their hub user when needed.",
+    "path": "plugins/OHK-tc3rt3wb",
+    "readme": "plugins/OHK-tc3rt3wb/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "resource_actions/RSA-giabsvam"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-tswevdir",
     "type": "plugins",
     "name": "Add Parent Blueprints to Group",
@@ -5107,6 +5265,24 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-wo1bpehb",
+    "type": "plugins",
+    "name": "Manage JupyterHub",
+    "description": "Installs, upgrades or uninstalls JupyterHub on an EKS cluster and registers it with CloudBolt as a notebook hub.",
+    "path": "plugins/OHK-wo1bpehb",
+    "readme": "plugins/OHK-wo1bpehb/README.md",
+    "uses": [
+      "shared_modules/SHM-2fd3bhsz",
+      "shared_modules/SHM-sa5yqm9j",
+      "shared_modules/SHM-sihzp1eu",
+      "shared_modules/SHM-uj1izdsm"
+    ],
+    "used_by": [
+      "resource_actions/RSA-1ccrpg7a"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-wr079u8q",
     "type": "plugins",
     "name": "Test Postgres Connection",
@@ -5405,6 +5581,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-zbvhicby",
+    "type": "plugins",
+    "name": "Change Notebook Workspace Size",
+    "description": "Stops the workspace, restarts it with the chosen size, and waits until it is ready.",
+    "path": "plugins/OHK-zbvhicby",
+    "readme": "plugins/OHK-zbvhicby/README.md",
+    "uses": [
+      "shared_modules/SHM-sihzp1eu"
+    ],
+    "used_by": [
+      "resource_actions/RSA-fw0i0xk4"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-zsv5qq15",
     "type": "plugins",
     "name": "Prepare OpenShift Pod Network",
@@ -5577,6 +5768,24 @@
       "blueprints/BP-dogqi827"
     ],
     "enabled": true
+  },
+  {
+    "id": "RSA-1ccrpg7a",
+    "type": "resource_actions",
+    "name": "Manage JupyterHub",
+    "description": "Installs, upgrades or uninstalls JupyterHub on an EKS cluster and registers it with CloudBolt as a notebook hub.",
+    "path": "resource_actions/RSA-1ccrpg7a",
+    "readme": "resource_actions/RSA-1ccrpg7a/README.md",
+    "uses": [
+      "plugins/OHK-wo1bpehb"
+    ],
+    "used_by": [
+      "blueprints/BP-r5apcf7e"
+    ],
+    "enabled": true,
+    "packages": [
+      "packages/PKG-83dtzu5j"
+    ]
   },
   {
     "id": "RSA-1kpl3w0d",
@@ -5880,6 +6089,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-e87e6021",
+    "type": "resource_actions",
+    "name": "Stop Workspace",
+    "description": "Stops a running workspace and keeps its disk so it can be started again.",
+    "path": "resource_actions/RSA-e87e6021",
+    "readme": "resource_actions/RSA-e87e6021/README.md",
+    "uses": [
+      "plugins/OHK-7f3062r6"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-ehxck39g",
     "type": "resource_actions",
     "name": "Scale AKS Node Pool",
@@ -5937,6 +6161,36 @@
     "used_by": [
       "blueprints/BP-p7zmh96m",
       "blueprints/BP-nibk4erf"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-fw0i0xk4",
+    "type": "resource_actions",
+    "name": "Change Workspace Size",
+    "description": "Stops the workspace, restarts it with the chosen size, and waits until it is ready.",
+    "path": "resource_actions/RSA-fw0i0xk4",
+    "readme": "resource_actions/RSA-fw0i0xk4/README.md",
+    "uses": [
+      "plugins/OHK-zbvhicby"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-giabsvam",
+    "type": "resource_actions",
+    "name": "Add Collaborator",
+    "description": "Shares the workspace with a member of the owning group, creating their hub user when needed.",
+    "path": "resource_actions/RSA-giabsvam",
+    "readme": "resource_actions/RSA-giabsvam/README.md",
+    "uses": [
+      "plugins/OHK-tc3rt3wb"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
     ],
     "enabled": true
   },
@@ -6485,6 +6739,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-xis76lrw",
+    "type": "resource_actions",
+    "name": "Remove Collaborator",
+    "description": "Stops sharing the workspace with a collaborator and deletes their hub user when CloudBolt created it and it has nothing else.",
+    "path": "resource_actions/RSA-xis76lrw",
+    "readme": "resource_actions/RSA-xis76lrw/README.md",
+    "uses": [
+      "plugins/OHK-9h3bj2u3"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-xzs5f3a2",
     "type": "resource_actions",
     "name": "Create Blob Container",
@@ -6541,6 +6810,21 @@
     ],
     "used_by": [
       "blueprints/BP-nszj7jop"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-zs56hs8m",
+    "type": "resource_actions",
+    "name": "Start Workspace",
+    "description": "Starts a stopped workspace with its current size and waits until it is ready.",
+    "path": "resource_actions/RSA-zs56hs8m",
+    "readme": "resource_actions/RSA-zs56hs8m/README.md",
+    "uses": [
+      "plugins/OHK-8eaxvch3"
+    ],
+    "used_by": [
+      "blueprints/BP-4zak747g"
     ],
     "enabled": true
   },
@@ -6687,6 +6971,7 @@
       "plugins/OHK-5nmq32do",
       "plugins/OHK-kxxla7cn",
       "plugins/OHK-8mtfn5x1",
+      "plugins/OHK-wo1bpehb",
       "plugins/OHK-vdr6oo2z",
       "plugins/OHK-nq6rrjxm",
       "plugins/OHK-fdl64nk7",
@@ -7162,8 +7447,29 @@
       "plugins/OHK-paad1c56",
       "plugins/OHK-3902mdky",
       "plugins/OHK-h9moajbi",
+      "plugins/OHK-wo1bpehb",
       "plugins/OHK-arour20h",
       "plugins/OHK-bnano0nc"
+    ]
+  },
+  {
+    "id": "SHM-sihzp1eu",
+    "type": "shared_modules",
+    "name": "jupyterhub_workspace",
+    "description": "JupyterHub REST client, size catalog, hub lookup and resource-state helpers shared by the Notebook Workspace blueprint, its extension, and the hub install action.",
+    "path": "shared_modules/SHM-sihzp1eu",
+    "readme": "shared_modules/SHM-sihzp1eu/README.md",
+    "uses": [],
+    "used_by": [
+      "plugins/OHK-tc3rt3wb",
+      "plugins/OHK-zbvhicby",
+      "plugins/OHK-4e9u85zs",
+      "plugins/OHK-3s2vm6ot",
+      "plugins/OHK-wo1bpehb",
+      "plugins/OHK-9h3bj2u3",
+      "plugins/OHK-3io1n6pg",
+      "plugins/OHK-8eaxvch3",
+      "plugins/OHK-7f3062r6"
     ]
   },
   {
@@ -7208,7 +7514,8 @@
     "uses": [],
     "used_by": [
       "plugins/OHK-bfhdr8vx",
-      "plugins/OHK-c4gue79a"
+      "plugins/OHK-c4gue79a",
+      "plugins/OHK-wo1bpehb"
     ]
   },
   {

@@ -209,6 +209,13 @@
             },
             "enabled": true,
             "label": "Set StormForge Cluster Defaults"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-1ccrpg7a"
+            },
+            "enabled": true,
+            "label": "Manage JupyterHub"
         }
     ],
     "metadata_version": "2026.1.0",

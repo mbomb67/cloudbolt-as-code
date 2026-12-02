@@ -1,0 +1,17 @@
+{
+    "description": "Adds a Workspace tab to Notebook Workspace resources with the live state, size, owner, collaborators and an Open workspace button, plus the Start, Stop, Change size and collaborator actions.",
+    "enabled": true,
+    "icon_url": "",
+    "id": "XUI-44erx791",
+    "label": "Notebook Workspace",
+    "last_updated": "2026-12-02",
+    "maximum_version_required": "",
+    "minimum_version_required": "8.6",
+    "name": "notebook_workspace",
+    "package_contents": [
+        "__init__.py",
+        "views.py",
+        "templates/workspace_tab.html"
+    ],
+    "version": ""
+}

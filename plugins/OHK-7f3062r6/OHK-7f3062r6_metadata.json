@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-sihzp1eu"
+        ]
+    },
+    "description": "Stops a running workspace and keeps its disk so it can be started again.",
+    "id": "OHK-7f3062r6",
+    "max_retries": 0,
+    "name": "Stop Notebook Workspace",
+    "resource_technologies": [],
+    "script_filename": "OHK-7f3062r6_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

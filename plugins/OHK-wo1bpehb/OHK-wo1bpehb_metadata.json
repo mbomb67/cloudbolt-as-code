@@ -1,0 +1,63 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Install or upgrade puts JupyterHub on the cluster; uninstall removes it once no workspaces use it.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-ktzu35t6",
+            "label": "Operation",
+            "name": "jupyterhub_operation",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Optional. Name of an existing kubernetes.io/tls Secret in the jupyterhub namespace; when set, the hub serves HTTPS on 443.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-g5hx58gi",
+            "label": "TLS Secret Name",
+            "name": "jupyterhub_tls_secret_name",
+            "placeholder": "hub-tls",
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "jupyterhub_operation",
+        "jupyterhub_tls_secret_name"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-2fd3bhsz",
+            "shared_modules/SHM-sa5yqm9j",
+            "shared_modules/SHM-sihzp1eu",
+            "shared_modules/SHM-uj1izdsm"
+        ]
+    },
+    "description": "Installs, upgrades or uninstalls JupyterHub on an EKS cluster and registers it with CloudBolt as a notebook hub.",
+    "id": "OHK-wo1bpehb",
+    "max_retries": 0,
+    "name": "Manage JupyterHub",
+    "resource_technologies": [],
+    "script_filename": "OHK-wo1bpehb_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

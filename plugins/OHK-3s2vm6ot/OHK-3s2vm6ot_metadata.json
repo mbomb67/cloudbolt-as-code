@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-sihzp1eu"
+        ]
+    },
+    "description": "Imports every named workspace on each notebook hub as a Notebook Workspace resource and retires tracked ones only when the hub confirms they are gone.",
+    "id": "OHK-3s2vm6ot",
+    "max_retries": 0,
+    "name": "Discover Notebook Workspaces",
+    "resource_technologies": [],
+    "script_filename": "OHK-3s2vm6ot_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

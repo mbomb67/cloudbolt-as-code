@@ -1,0 +1,12 @@
+{
+    "description": "JupyterHub REST client, size catalog, hub lookup and resource-state helpers shared by the Notebook Workspace blueprint, its extension, and the hub install action.",
+    "id": "SHM-sihzp1eu",
+    "label": "JupyterHub Workspace",
+    "max_retries": 0,
+    "module_name": "jupyterhub_workspace",
+    "name": "jupyterhub_workspace",
+    "resource_technologies": [],
+    "script_filename": "SHM-sihzp1eu_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

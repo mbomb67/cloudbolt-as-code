@@ -1,0 +1,108 @@
+{% load i18n %}
+{% comment %}
+  Workspace tab of a Notebook Workspace. Styles are inline and theme-safe:
+  tokens derive from --bs-body-color / --bs-primary like CloudBolt's own pages,
+  so Branded Themes and dark mode re-theme the tab. The summary card is set
+  off from the tab by a 6% overlay of the text color and a 20% border (never
+  opacity), takes the width its content needs and sits at the left; the
+  collaborators table is unframed. Class names carry an nbw- prefix.
+{% endcomment %}
+<style>
+  .nbwx {
+    --nbw-muted: color-mix(in srgb, var(--bs-body-color, #212529) 72%, var(--surface, #fff));
+    --nbw-card: color-mix(in srgb, var(--bs-body-color, #212529) 6%, transparent);
+    --nbw-line: color-mix(in srgb, var(--bs-body-color, #212529) 20%, transparent);
+    --nbw-rule: color-mix(in srgb, var(--bs-body-color, #212529) 13%, transparent);
+    --nbw-primary: var(--bs-primary, #0d6efd);
+    --nbw-ok: var(--bs-success, #198754);
+    --nbw-warn: var(--bs-warning, #ffc107);
+    --nbw-warn-text: color-mix(in srgb, var(--bs-warning, #ffc107) 55%, var(--bs-body-color, #212529));
+    --nbw-bad: var(--bs-danger, #dc3545);
+  }
+  .nbwx .nbw-card { display: inline-block; max-width: 100%; background: var(--nbw-card); border: 1px solid var(--nbw-line); border-radius: 12px; padding: 20px 24px; margin-bottom: 26px; }
+  .nbwx .nbw-head { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .nbwx .nbw-eyebrow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--nbw-muted); }
+  .nbwx .nbw-eyebrow .bi { font-size: 14px; color: var(--nbw-primary); }
+  .nbwx .nbw-title { font-size: 24px; font-weight: 800; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+  .nbwx .nbw-tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .nbwx .nbw-facts { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 16px; }
+  .nbwx .k { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--nbw-muted); margin-bottom: 3px; }
+  .nbwx .v { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .nbwx .nbw-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--bs-body-color, #212529) 7%, transparent); color: color-mix(in srgb, var(--bs-body-color, #212529) 78%, transparent); }
+  .nbwx .nbw-pill-ok { background: color-mix(in srgb, var(--nbw-ok) 14%, transparent); color: var(--nbw-ok); }
+  .nbwx .nbw-pill-info { background: color-mix(in srgb, var(--nbw-primary) 13%, transparent); color: var(--nbw-primary); }
+  .nbwx .nbw-pill-warn { background: color-mix(in srgb, var(--nbw-warn) 22%, transparent); color: var(--nbw-warn-text); }
+  .nbwx .nbw-pill-bad { background: color-mix(in srgb, var(--nbw-bad) 12%, transparent); color: var(--nbw-bad); }
+  .nbwx .nbw-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+  .nbwx .nbw-alert { display: flex; gap: 10px; align-items: flex-start; padding: 14px 18px; margin-bottom: 16px; max-width: 760px; font-size: 13px; font-weight: 600; border-radius: 12px; background: color-mix(in srgb, var(--nbw-bad) 10%, transparent); border: 1px solid color-mix(in srgb, var(--nbw-bad) 35%, transparent); color: var(--nbw-bad); overflow-wrap: anywhere; }
+  .nbwx .nbw-alert .bi { flex: 0 0 auto; margin-top: 2px; }
+  .nbwx .nbw-h { font-size: 16px; font-weight: 700; margin: 0 0 8px; }
+  .nbwx .nbw-table { min-width: 280px; font-size: 13.5px; border-collapse: collapse; margin: 0; }
+  .nbwx .nbw-table th { font-size: 12.5px; font-weight: 700; padding: 12px 10px; border-bottom: 1px solid var(--nbw-rule); text-align: left; white-space: nowrap; }
+  .nbwx .nbw-table td { padding: 12px 10px; border-bottom: 1px solid var(--nbw-rule); font-weight: 600; }
+  .nbwx .nbw-table tr > :first-child { padding-left: 0; }
+  .nbwx .nbw-empty { color: var(--nbw-muted); font-weight: 600; font-size: 12.5px; }
+</style>
+
+<div class="nbwx">
+  {% if error %}
+  <div class="nbw-alert" role="alert">
+    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+    <div>{{ error }}{% if stale %} {% trans "Showing the values last stored on the resource." %}{% endif %}</div>
+  </div>
+  {% endif %}
+
+  {% if state_text %}
+  <div class="nbw-card">
+    <div class="nbw-head">
+      <div>
+        <div class="nbw-eyebrow"><i class="bi bi-journal-code" aria-hidden="true"></i> {% trans "Notebook workspace" %}</div>
+        <div class="nbw-title">{{ title }}</div>
+      </div>
+      <div class="nbw-tools">
+        {% if open_url %}
+        <a class="btn btn-sm btn-primary" href="{{ open_url }}" target="_blank" rel="noopener">
+          <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> {% trans "Open workspace" %}
+        </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="nbw-facts">
+      <div>
+        <div class="k">{% trans "State" %}</div>
+        <div class="v"><span class="nbw-pill nbw-pill-{{ state_style }}">{{ state_text }}</span></div>
+      </div>
+      <div><div class="k">{% trans "Size" %}</div><div class="v">{{ size_text|default:"-" }}</div></div>
+      <div><div class="k">{% trans "Owner" %}</div><div class="v">{{ owner|default:"-" }}</div></div>
+      <div><div class="k">{% trans "Workspace" %}</div><div class="v">{{ workspace_name|default:"-" }}</div></div>
+      {% if started %}<div><div class="k">{% trans "Started" %}</div><div class="v">{{ started }}</div></div>{% endif %}
+      {% if last_activity %}<div><div class="k">{% trans "Last activity" %}</div><div class="v">{{ last_activity }}</div></div>{% endif %}
+    </div>
+
+    {% if start_url or stop_url or size_url or add_url or remove_url %}
+    <div class="nbw-actions">
+      {% if start_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ start_url }}"><i class="bi bi-play-fill" aria-hidden="true"></i> {% trans "Start workspace" %}</a>{% endif %}
+      {% if stop_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ stop_url }}"><i class="bi bi-stop-fill" aria-hidden="true"></i> {% trans "Stop workspace" %}</a>{% endif %}
+      {% if size_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ size_url }}"><i class="bi bi-arrows-angle-expand" aria-hidden="true"></i> {% trans "Change size" %}</a>{% endif %}
+      {% if add_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ add_url }}"><i class="bi bi-person-plus" aria-hidden="true"></i> {% trans "Add collaborator" %}</a>{% endif %}
+      {% if remove_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ remove_url }}"><i class="bi bi-person-dash" aria-hidden="true"></i> {% trans "Remove collaborator" %}</a>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div>
+    <h2 class="nbw-h">{% trans "Collaborators" %}</h2>
+    {% if collaborators %}
+    <table class="nbw-table">
+      <thead><tr><th>{% trans "Username" %}</th></tr></thead>
+      <tbody>
+        {% for name in collaborators %}<tr><td>{{ name }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="nbw-empty">{% trans "This workspace is not shared with anyone." %}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>

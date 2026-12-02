@@ -644,18 +644,18 @@ def installed_version(kube, release=None):
     return ((release.get("chart") or {}).get("metadata") or {}).get("version")
 
 
-def _labels(extra=None):
+def _labels(extra=None, installer=INSTALLER):
     labels = dict(MANAGED_LABELS)
-    labels["app.kubernetes.io/name"] = INSTALLER
+    labels["app.kubernetes.io/name"] = installer
     labels.update(extra or {})
     return labels
 
 
-def _ensure_namespace(kube):
-    if kube.get(f"/api/v1/namespaces/{NAMESPACE}") is None:
+def _ensure_namespace(kube, namespace=NAMESPACE):
+    if kube.get(f"/api/v1/namespaces/{namespace}") is None:
         kube.request("POST", "/api/v1/namespaces", body={
             "apiVersion": "v1", "kind": "Namespace",
-            "metadata": {"name": NAMESPACE, "labels": dict(MANAGED_LABELS)},
+            "metadata": {"name": namespace, "labels": dict(MANAGED_LABELS)},
         })
 
 
@@ -676,33 +676,40 @@ def _write_auth_secret(kube, sf):
     })
 
 
-def _job_spec(name, image, version, extra_env):
+def _job_spec(name, image, version, extra_env, chart_args=None, release=RELEASE,
+              namespace=NAMESPACE, installer=INSTALLER, create_namespace=False, uninstall=False):
     env = [
         {"name": "HOME", "value": "/tmp"},
         {"name": "HELM_CACHE_HOME", "value": "/tmp/helm/cache"},
         {"name": "HELM_CONFIG_HOME", "value": "/tmp/helm/config"},
         {"name": "HELM_DATA_HOME", "value": "/tmp/helm/data"},
     ] + extra_env
-    args = [
-        "upgrade", "--install", RELEASE, CHART,
-        "--version", version,
-        "--namespace", NAMESPACE,
-        "--values", "/values/values.yaml",
-        "--reset-values",
-        "--wait", "--timeout", HELM_TIMEOUT,
-        "--rollback-on-failure",
-    ]
+    if uninstall:
+        # https://helm.sh/docs/helm/helm_uninstall/
+        args = ["uninstall", release, "--namespace", namespace, "--wait", "--timeout", HELM_TIMEOUT]
+    else:
+        args = ["upgrade", "--install", release] + (chart_args or [CHART, "--version", version]) + [
+            "--namespace", namespace,
+        ]
+        if create_namespace:
+            args.append("--create-namespace")
+        args += [
+            "--values", "/values/values.yaml",
+            "--reset-values",
+            "--wait", "--timeout", HELM_TIMEOUT,
+            "--rollback-on-failure",
+        ]
     return {
         "apiVersion": "batch/v1", "kind": "Job",
-        "metadata": {"name": name, "namespace": NAMESPACE, "labels": _labels()},
+        "metadata": {"name": name, "namespace": namespace, "labels": _labels(installer=installer)},
         "spec": {
             "backoffLimit": 0,
             "activeDeadlineSeconds": JOB_DEADLINE_SECONDS,
             "ttlSecondsAfterFinished": 3600,
             "template": {
-                "metadata": {"labels": _labels()},
+                "metadata": {"labels": _labels(installer=installer)},
                 "spec": {
-                    "serviceAccountName": INSTALLER,
+                    "serviceAccountName": installer,
                     "restartPolicy": "Never",
                     "nodeSelector": {"kubernetes.io/os": "linux"},
                     "securityContext": {
@@ -738,8 +745,8 @@ def _job_spec(name, image, version, extra_env):
     }
 
 
-def _pod(kube, job_name):
-    pods = kube.get(f"/api/v1/namespaces/{NAMESPACE}/pods",
+def _pod(kube, job_name, namespace=NAMESPACE):
+    pods = kube.get(f"/api/v1/namespaces/{namespace}/pods",
                     params={"labelSelector": f"job-name={job_name}"}) or {}
     items = pods.get("items") or []
     return items[0] if items else None
@@ -759,38 +766,53 @@ def _pod_problem(pod):
     return ""
 
 
-def run_helm(kube, values, version, image, extra_env, progress=set_progress):
-    """Run `helm upgrade --install` in a Job; returns (succeeded, helm output or the reason it failed)."""
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
-    name = f"{INSTALLER}-{stamp}"
-    sa_path = f"/api/v1/namespaces/{NAMESPACE}/serviceaccounts"
-    crb_collection = "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"
-    cm_path = f"/api/v1/namespaces/{NAMESPACE}/configmaps"
-    job_path = f"/apis/batch/v1/namespaces/{NAMESPACE}/jobs"
+def run_helm(kube, values, version, image, extra_env, progress=set_progress, chart_args=None,
+             release=RELEASE, namespace=NAMESPACE, installer=INSTALLER, create_namespace=False,
+             uninstall=False):
+    """Run `helm upgrade --install` (or `helm uninstall`) in a Job; returns (succeeded, helm output or the reason it failed).
 
-    progress(f"Starting Helm ({image.split('@')[0]}) in namespace {NAMESPACE}")
+    The defaults are the StormForge chart, release and namespace. Other charts
+    pass ``chart_args`` (the chart reference and its version flags, such as
+    ``["jupyterhub", "--repo", url, "--version", "4.4.5"]``), ``release``,
+    ``namespace`` (where the Job runs and the release lives), ``installer``
+    (the Job's ServiceAccount, ClusterRoleBinding and name prefix) and
+    ``create_namespace``. ``uninstall=True`` runs `helm uninstall`; ``values``,
+    ``version`` and ``chart_args`` are then ignored.
+    """
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
+    name = f"{installer}-{stamp}"
+    sa_path = f"/api/v1/namespaces/{namespace}/serviceaccounts"
+    crb_collection = "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"
+    cm_path = f"/api/v1/namespaces/{namespace}/configmaps"
+    job_path = f"/apis/batch/v1/namespaces/{namespace}/jobs"
+
+    progress(f"Starting Helm ({image.split('@')[0]}) in namespace {namespace}")
     try:
-        kube.apply(sa_path, INSTALLER, {
+        if create_namespace:
+            _ensure_namespace(kube, namespace)
+        kube.apply(sa_path, installer, {
             "apiVersion": "v1", "kind": "ServiceAccount",
-            "metadata": {"name": INSTALLER, "namespace": NAMESPACE, "labels": _labels()},
+            "metadata": {"name": installer, "namespace": namespace, "labels": _labels(installer=installer)},
         })
-        kube.apply(crb_collection, INSTALLER, {
+        kube.apply(crb_collection, installer, {
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
-            "metadata": {"name": INSTALLER, "labels": _labels()},
+            "metadata": {"name": installer, "labels": _labels(installer=installer)},
             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin"},
-            "subjects": [{"kind": "ServiceAccount", "name": INSTALLER, "namespace": NAMESPACE}],
+            "subjects": [{"kind": "ServiceAccount", "name": installer, "namespace": namespace}],
         })
         kube.request("POST", cm_path, body={
             "apiVersion": "v1", "kind": "ConfigMap",
-            "metadata": {"name": name, "namespace": NAMESPACE, "labels": _labels()},
+            "metadata": {"name": name, "namespace": namespace, "labels": _labels(installer=installer)},
             "data": {"values.yaml": json.dumps(values, indent=2)},
         })
-        kube.request("POST", job_path, body=_job_spec(name, image, version, extra_env))
-        succeeded, detail = _wait_for_job(kube, name, progress)
-        pod = _pod(kube, name)
+        kube.request("POST", job_path, body=_job_spec(
+            name, image, version, extra_env, chart_args=chart_args, release=release, namespace=namespace,
+            installer=installer, create_namespace=create_namespace, uninstall=uninstall))
+        succeeded, detail = _wait_for_job(kube, name, progress, namespace=namespace, uninstall=uninstall)
+        pod = _pod(kube, name, namespace)
         output = ""
         if pod is not None:
-            output = kube.request("GET", f"/api/v1/namespaces/{NAMESPACE}/pods/{pod['metadata']['name']}/log",
+            output = kube.request("GET", f"/api/v1/namespaces/{namespace}/pods/{pod['metadata']['name']}/log",
                                   allow_404=True, text=True) or ""
         # The chart's NOTES are a banner and production-app links; the release summary above them is what counts.
         output = output.split("\nNOTES:", 1)[0]
@@ -801,8 +823,8 @@ def run_helm(kube, values, version, image, extra_env, progress=set_progress):
         for path, params in (
             (f"{job_path}/{name}", {"propagationPolicy": "Background"}),
             (f"{cm_path}/{name}", None),
-            (f"{crb_collection}/{INSTALLER}", None),
-            (f"{sa_path}/{INSTALLER}", None),
+            (f"{crb_collection}/{installer}", None),
+            (f"{sa_path}/{installer}", None),
         ):
             try:
                 kube.delete(path, params=params)
@@ -810,11 +832,11 @@ def run_helm(kube, values, version, image, extra_env, progress=set_progress):
                 logger.warning("Could not clean up %s: %s", path, exc)
 
 
-def _wait_for_job(kube, name, progress):
+def _wait_for_job(kube, name, progress, namespace=NAMESPACE, uninstall=False):
     deadline = time.time() + JOB_DEADLINE_SECONDS + 60
     stuck_since = None
     while True:
-        job = kube.get(f"/apis/batch/v1/namespaces/{NAMESPACE}/jobs/{name}") or {}
+        job = kube.get(f"/apis/batch/v1/namespaces/{namespace}/jobs/{name}") or {}
         status = job.get("status") or {}
         if status.get("succeeded"):
             return True, ""
@@ -823,7 +845,7 @@ def _wait_for_job(kube, name, progress):
                 return False, f"Helm job failed ({condition.get('reason', '')}: {condition.get('message', '')})."
         if status.get("failed"):
             return False, "Helm exited with an error."
-        problem = _pod_problem(_pod(kube, name))
+        problem = _pod_problem(_pod(kube, name, namespace))
         if problem:
             stuck_since = stuck_since or time.time()
             if time.time() - stuck_since > IMAGE_FAILURE_GRACE_SECONDS:
@@ -832,7 +854,10 @@ def _wait_for_job(kube, name, progress):
             stuck_since = None
         if time.time() > deadline:
             return False, f"Helm did not finish within {JOB_DEADLINE_SECONDS // 60} minutes."
-        progress("Waiting for Helm to install the StormForge agent" + (f" ({problem})" if problem else ""))
+        if uninstall:
+            progress("Waiting for Helm to uninstall the release" + (f" ({problem})" if problem else ""))
+        else:
+            progress("Waiting for Helm to install the StormForge agent" + (f" ({problem})" if problem else ""))
         time.sleep(POLL_SECONDS)
 
 
