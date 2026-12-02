@@ -31,6 +31,7 @@
         "title": "Discover Notebook Workspaces"
     },
     "favorited": false,
+    "icon": "notebook_workspace_bp_logo.png",
     "id": "BP-4zak747g",
     "is_orderable": true,
     "last_updated": "2026-12-02",
