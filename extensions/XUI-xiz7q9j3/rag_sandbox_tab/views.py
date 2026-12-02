@@ -13,6 +13,7 @@ server's AWS resource handler and then starts the Add AI RAG Sandbox Documents
 resource action as a job, so ingestion is audited like any other action.
 """
 import datetime
+import importlib
 import os
 import re
 
@@ -27,9 +28,18 @@ from resources.models import Resource
 from utilities.logger import ThreadLogger
 from utilities.permissions import resource_action_permitted
 
-from shared_modules.rag_sandbox import SandboxError, Sandbox, cfv, lease_expiry
-
 logger = ThreadLogger(__name__)
+
+
+def _rag():
+    """The blueprint's shared module, imported per call so a missing or
+    failing module never stops CloudBolt from loading this extension."""
+    return importlib.import_module("shared_modules.rag_sandbox")
+
+
+def cfv(resource, name, default=None):
+    value = resource.get_value_for_custom_field(name)
+    return default if value in (None, "") else value
 
 TEMPLATES = "rag_sandbox_tab/templates/"
 RESOURCE_TYPE_NAME = "rag_sandbox"
@@ -87,7 +97,7 @@ def _can_run(profile, resource, action):
 def _lease(resource):
     """(date text, note, state) for the Lease card; state is ok, warn, bad or none."""
     try:
-        expiry = lease_expiry(resource)
+        expiry = _rag().lease_expiry(resource)
     except Exception:
         expiry = None
     if not expiry:
@@ -215,13 +225,18 @@ def upload(request, resource_id):
 
     keys = []
     try:
-        s3 = Sandbox(resource).client("s3")
+        rag = _rag()
+    except Exception as exc:
+        logger.exception("The rag_sandbox shared module did not import")
+        return _error("The AI RAG Sandbox shared module is not installed: %s" % exc, 500)
+    try:
+        s3 = rag.Sandbox(resource).client("s3")
         for f in files:
             key = "uploads/" + _safe_name(f.name)
             f.seek(0)
             s3.upload_fileobj(f, bucket, key)
             keys.append(key)
-    except SandboxError as exc:
+    except rag.SandboxError as exc:
         return _error(str(exc), 409)
     except Exception as exc:
         logger.exception("Upload to bucket %s failed for resource %s", bucket, resource.id)
