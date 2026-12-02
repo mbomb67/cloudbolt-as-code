@@ -990,13 +990,24 @@ def find_kb(api):
     return None
 
 
+# Everyone signed in may read: Open WebUI's wildcard grant.
+PUBLIC_READ = [dict(principal_type='user', principal_id='*', permission='read')]
+
+
 def ensure_kb(api):
     kb = find_kb(api)
-    if kb:
-        return kb
-    return api.call('POST', '/api/v1/knowledge/create', json=dict(
-        name=ENV['KB_NAME'], description='Documents ingested from the sandbox bucket',
-        access_control=None))
+    if kb is None:
+        kb = api.call('POST', '/api/v1/knowledge/create', json=dict(
+            name=ENV['KB_NAME'], description='Documents ingested from the sandbox bucket',
+            access_grants=PUBLIC_READ))
+    if not kb.get('access_grants'):
+        try:
+            api.call('POST', '/api/v1/knowledge/%s/update' % kb['id'], json=dict(
+                name=kb.get('name'), description=kb.get('description') or '',
+                access_grants=PUBLIC_READ))
+        except ApiError:
+            pass
+    return kb
 
 
 def kb_files(api, kb_id):
@@ -1023,9 +1034,13 @@ def ensure_model(api, kb):
         meta=dict(description='Answers from the sandbox documents and cites them.',
                   profile_image_url='/static/favicon.png', knowledge=knowledge,
                   capabilities=dict(citations=True)),
-        params=dict(system='Answer using the provided documents. Cite the source of each fact. '
+        # 'legacy' makes Open WebUI retrieve from the attached knowledge on
+        # every turn and cite it; the default (native tools) leaves retrieval
+        # to the model, which small models skip.
+        params=dict(function_calling='legacy',
+                    system='Answer using the provided documents. Cite the source of each fact. '
                            'If the documents do not contain the answer, say so.'),
-        access_control=None, is_active=True)
+        access_grants=PUBLIC_READ, is_active=True)
     try:
         api.call('GET', '/api/v1/models/model', params=dict(id=ENV['ASSISTANT_ID']))
         exists = True
@@ -1140,6 +1155,7 @@ def ingest(api, payload):
     client = s3()
     fetched = fetch_urls(client, payload.get('urls') or [])
     kb = ensure_kb(api)
+    ensure_model(api, kb)
     ledger = load(LEDGER, dict())
     objects = bucket_objects(client)
     added, updated, removed, failed = [], [], [], []
@@ -1191,29 +1207,53 @@ def ingest(api, payload):
 
 def ask(api, question):
     """One question to the Sandbox Assistant through Open WebUI's
-    OpenAI-compatible API, with the documents it cited."""
-    body = dict(model=ENV['ASSISTANT_ID'], messages=[dict(role='user', content=question)], stream=False)
-    data = api.call('POST', '/api/chat/completions', json=body, timeout=900)
-    try:
-        answer = data['choices'][0]['message']['content']
-    except (KeyError, IndexError, TypeError):
-        answer = str(data)[:2000]
+    OpenAI-compatible API, with the documents it cited: the same retrieval a
+    chat UI user gets from the assistant's attached knowledge. The reply is
+    streamed because only the stream carries the sources."""
+    body = dict(model=ENV['ASSISTANT_ID'], messages=[dict(role='user', content=question)], stream=True)
+    r = api.s.post(WEBUI + '/api/chat/completions', json=body, stream=True, timeout=900,
+                   headers={'Authorization': 'Bearer ' + api.token})
+    if r.status_code != 200:
+        raise ApiError('POST /api/chat/completions -> %s %s' % (r.status_code, r.text[:300]))
+    parts, records = [], []
+    for line in r.iter_lines(decode_unicode=True):
+        if not line or not line.startswith('data:'):
+            continue
+        data = line[5:].strip()
+        if data == '[DONE]':
+            break
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        records.extend(obj.get('sources') or obj.get('citations') or [])
+        for choice in obj.get('choices') or []:
+            piece = (choice.get('delta') or dict()).get('content')
+            if piece:
+                parts.append(piece)
     sources = []
-    records = []
-    if isinstance(data, dict):
-        for key in ('sources', 'citations'):
-            records.extend(data.get(key) or [])
     for src in records:
         if not isinstance(src, dict):
             continue
-        origin = src.get('source') or dict()
-        names = [origin.get('name')] + [m.get('name') or m.get('source') for m in (src.get('metadata') or [])
-                                         if isinstance(m, dict)]
-        for name in names:
+        for meta in src.get('metadata') or []:
+            if not isinstance(meta, dict):
+                continue
+            name = meta.get('name') or meta.get('source')
+            if not name:
+                continue
+            page = meta.get('page_label')
+            if page is None and isinstance(meta.get('page'), int):
+                page = meta['page'] + 1
+            label = '%s p.%s' % (name, page) if page is not None else str(name)
+            if label not in sources:
+                sources.append(label)
+        if not src.get('metadata'):
+            name = (src.get('source') or dict()).get('name')
             if name and name not in sources:
                 sources.append(name)
-    return dict(answer=answer, sources=sources,
-                response_keys=sorted(data.keys()) if isinstance(data, dict) else [])
+    return dict(answer=''.join(parts).strip(), sources=sources)
 
 
 def main():
