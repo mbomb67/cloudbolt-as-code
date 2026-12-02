@@ -671,17 +671,46 @@ def forget_created_user(resource, name):
     resource.set_value_for_custom_field(F_CREATED_USERS, ",".join(names))
 
 
-def delete_user_if_unused(client, name):
-    """Delete a hub user only when it has no server at all (a stopped or default one counts) and
-    has received no shares. Returns True when the user was deleted."""
+def _server_in_use(server_name, server):
+    """Whether a server entry means the user still has work on the hub.
+
+    Every named server counts. The hub creates a stopped default server ("") for
+    each user the first time it builds the user model, so the default server counts
+    only when it is running or has ever been used (it has a start or activity time);
+    a default server that was used may own the user's home volume.
+    """
+    if server_name != "":
+        return True
+    if server_state(server) != "stopped":
+        return True
+    return bool((server or {}).get("started") or (server or {}).get("last_activity"))
+
+
+def _share_server_name(item):
+    """"owner/server" from a share model (its server.user is a name or a {"name": ...} dict)."""
+    server = item.get("server") or {}
+    owner = server.get("user")
+    owner = owner.get("name") if isinstance(owner, dict) else owner
+    return f"{owner}/{server.get('name', '')}"
+
+
+def delete_user_if_unused(client, name, progress=set_progress):
+    """Delete a hub user only when it has no workspace (named server, or a default server
+    that was ever used) and has received no shares. Returns True when the user was deleted."""
     user = client.get_user(name)
     if user is None:
         return False
-    if user.get("servers"):
+    in_use = sorted(n or "(default)" for n, srv in (user.get("servers") or {}).items() if _server_in_use(n, srv))
+    if in_use:
+        progress(f"Keeping hub user '{name}': it still has server(s) {', '.join(in_use)}.")
         return False
-    if client.shares_received(name):
+    received = client.shares_received(name)
+    if received:
+        shared = sorted({_share_server_name(item) for item in received})
+        progress(f"Keeping hub user '{name}': other workspaces are shared with it ({', '.join(shared)}).")
         return False
     client.delete_user(name)
+    progress(f"Deleted hub user '{name}'.")
     return True
 
 
