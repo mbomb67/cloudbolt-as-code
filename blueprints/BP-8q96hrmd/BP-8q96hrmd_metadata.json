@@ -61,7 +61,7 @@
     "deployment_permissions": [],
     "description": "Orders a self-service GPU sandbox on AWS for retrieval-augmented generation: Ollama, Qdrant and Open WebUI on one EC2 GPU instance, with a per-sandbox S3 document bucket, cited answers, and day-2 actions to add users, change the GPU size, extend the lease, add documents and retire with a verified zero-orphan cleanup.",
     "favorited": false,
-    "icon": "",
+    "icon": "ai_rag_sandbox.png",
     "id": "BP-8q96hrmd",
     "is_orderable": true,
     "labels": [],

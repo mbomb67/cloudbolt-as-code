@@ -15,14 +15,14 @@ Documents go into a per-sandbox S3 bucket. **Add Documents** syncs the bucket in
 ## Order
 Server tier: an AWS environment, the GPU OS build, and an instance type (`g4dn.xlarge` 1x T4, `g6.xlarge` 1x L4, `g6.12xlarge` 4x L4). Blueprint parameters: Chat Model (`llama3.2:3b` default), Allowed Network (CIDR for the chat UI, default `10.0.0.0/8`), Expiration Date.
 
-Build items after the server: **Configure Sandbox Access** (bucket, IAM role and instance profile scoped to the bucket plus SSM, security group for TCP 80, tags) and **Install RAG Stack** (runs over SSM, about 15 minutes; creates the owner's admin account, whose initial password is on the Sandbox tab).
+Build items after the server: **Configure Sandbox Access** (bucket whose policy admits only the sandbox's IAM role; that role's instance profile with the AWS-managed SSM core policy replaces the environment's; security group for TCP 80; tags) and **Install RAG Stack** (runs over SSM, about 15 minutes; creates the owner's admin account, whose initial password is on the Sandbox tab).
 
 ## Day 2
 - **Add User**: Open WebUI account (user or admin); the temporary password is in the job output.
 - **Change GPU Size**: checks the zone offers the type and the G-instance vCPU quota fits, stops, changes the type, starts (restores the old type if the start fails), confirms with `nvidia-smi`, updates the server's CPU, memory and rate.
 - **Extend Lease**: moves `expiration_date` out by 1 to 90 days.
 - **Add Documents**: optional URLs, fetched by the sandbox; then ingests every new or changed object in the bucket. The Sandbox tab's upload button puts files in the bucket and runs this action.
-- **Delete**: the teardown terminates the instance and deletes volumes, security group, bucket and IAM role and profile, then queries the tag `cloudbolt-rag-sandbox=<resource id>` and fails unless it finds zero orphans.
+- **Delete**: the teardown terminates the instance and deletes volumes, security group, bucket and IAM role and profile, then queries the tag `cloudbolt-rag-sandbox=<resource id>` (EC2 tag filters, S3 and IAM by name, and the Resource Groups Tagging API when the handler may call `tag:GetResources`) and fails unless it finds zero orphans.
 
 All actions are standard resource actions, so the existing ServiceNow integration records them like any other.
 
@@ -30,7 +30,7 @@ All actions are standard resource actions, so the existing ServiceNow integratio
 1. Import the AWS **Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 24.04)** (`/aws/service/deeplearning/ami/x86_64/base-oss-nvidia-driver-gpu-ubuntu-24.04/latest/ami-id`) into an OS build, on the AWS environment(s) that may host sandboxes.
 2. Add `g4dn.xlarge`, `g6.xlarge` and `g6.12xlarge` to those environments' **Instance type** parameter options.
 3. Check the account's **Running On-Demand G and VT instances** quota (`L-DB2E81BA`, in vCPUs: 4, 4 and 48).
-4. The handler's AWS credentials need: EC2 (security groups, `ModifyInstanceAttribute`, `Stop/Start/TerminateInstances`, `Associate/ReplaceIamInstanceProfileAssociation`, `CreateTags`, `DeleteVolume`, describe calls), IAM (create/delete roles and instance profiles, `PutRolePolicy`, `AttachRolePolicy`, `PassRole`), S3 (create, configure, empty and delete buckets), `servicequotas:GetServiceQuota`, `ssm:DescribeInstanceInformation`, `ssm:SendCommand`, `tag:GetResources`, `sts:GetCallerIdentity`.
+4. The handler's AWS credentials need: EC2 (`CreateSecurityGroup`, `AuthorizeSecurityGroupIngress`, `DeleteSecurityGroup`, `ModifyInstanceAttribute`, `Stop/Start/TerminateInstances`, `AssociateIamInstanceProfile`, `ReplaceIamInstanceProfileAssociation`, `CreateTags`, `DeleteVolume`, describe calls), IAM (`CreateRole`, `GetRole`, `AttachRolePolicy`, `DetachRolePolicy`, `DeleteRole`, `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `PassRole`), S3 (create, configure, policy, empty and delete buckets), `servicequotas:GetServiceQuota`, `ssm:DescribeInstanceInformation`, `ssm:SendCommand`, `sts:GetCallerIdentity`. `tag:GetResources` is optional and adds an account-wide tag query to the orphan check.
 5. The subnet needs a route to Systems Manager and the image registries (or the mirrors below).
 6. To act on expired leases, enable CloudBolt's **Expire Resources** rule.
 7. Sync the extension `extensions/XUI-xiz7q9j3` too (or the package `packages/PKG-poak2gkz`).
