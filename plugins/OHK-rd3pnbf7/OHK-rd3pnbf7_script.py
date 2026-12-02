@@ -2,8 +2,8 @@
 AI RAG Sandbox build step 2: AWS access for the GPU server CloudBolt built.
 
 Creates the sandbox's private S3 document bucket, an IAM role and instance
-profile that can read and write only that bucket (plus SSM so CloudBolt can
-keep running scripts), and a security group that opens the chat UI (TCP 80)
+profile (AWS-managed SSM core policy, so CloudBolt can keep running scripts)
+that the bucket's policy lets read and write only that bucket, and a security group that opens the chat UI (TCP 80)
 to the allowed network. Attaches the profile and the group to the instance
 and tags the instance and its volumes so the teardown can prove cleanup.
 
@@ -68,7 +68,7 @@ def run(job, resource=None, **kwargs):
         resource.set_value_for_custom_field("rag_bucket", bucket)
 
         set_progress("Creating IAM role and instance profile %s..." % sb.name)
-        role, profile_arn = rag.ensure_role_and_profile(sb, bucket)
+        role, profile_arn = rag.ensure_role_and_profile(sb, bucket, progress=set_progress)
         resource.set_value_for_custom_field("rag_iam_role", role)
         how = rag.attach_profile(sb, profile_arn, progress=set_progress)
 

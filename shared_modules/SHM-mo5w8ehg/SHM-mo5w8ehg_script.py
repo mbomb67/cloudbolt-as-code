@@ -245,12 +245,20 @@ def ensure_bucket(sb):
     return bucket
 
 
-def ensure_role_and_profile(sb, bucket):
-    """IAM role + instance profile: read/write the bucket, and SSM core so
-    CloudBolt can still run scripts once this profile replaces the instance's.
+SSM_CORE_POLICY = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+
+
+def ensure_role_and_profile(sb, bucket, progress=None):
+    """IAM role + instance profile for the instance: the AWS-managed SSM core
+    policy (so CloudBolt keeps running scripts once this profile replaces the
+    environment's), and bucket access granted by a bucket policy that names
+    this role. No inline role policy is written, so the handler needs only
+    CreateRole/AttachRolePolicy and the instance-profile calls, and the
+    bucket's grant disappears with the bucket.
 
     https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateRole.html
     https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateInstanceProfile.html
+    https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketPolicy.html
     https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-instance-permissions.html
     """
     iam = sb.client("iam")
@@ -264,30 +272,18 @@ def ensure_role_and_profile(sb, bucket):
         }],
     }
     try:
-        iam.create_role(
+        role_arn = iam.create_role(
             RoleName=role,
             AssumeRolePolicyDocument=json.dumps(trust),
             Description="CloudBolt AI RAG Sandbox %s" % sb.tag_value,
             Tags=sb.tags(role),
-        )
+        )["Role"]["Arn"]
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "EntityAlreadyExists":
             raise
-    policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::" + bucket},
-            {
-                "Effect": "Allow",
-                "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-                "Resource": "arn:aws:s3:::" + bucket + "/*",
-            },
-        ],
-    }
-    iam.put_role_policy(RoleName=role, PolicyName="sandbox-bucket", PolicyDocument=json.dumps(policy))
-    iam.attach_role_policy(
-        RoleName=role, PolicyArn="arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-    )
+        role_arn = iam.get_role(RoleName=role)["Role"]["Arn"]
+    iam.attach_role_policy(RoleName=role, PolicyArn=SSM_CORE_POLICY)
+    put_bucket_policy(sb, bucket, role_arn, progress)
     try:
         iam.create_instance_profile(InstanceProfileName=role, Tags=sb.tags(role))
     except ClientError as exc:
@@ -297,6 +293,44 @@ def ensure_role_and_profile(sb, bucket):
     if not any(r["RoleName"] == role for r in profile.get("Roles", [])):
         iam.add_role_to_instance_profile(InstanceProfileName=role, RoleName=role)
     return role, profile["Arn"]
+
+
+def put_bucket_policy(sb, bucket, role_arn, progress=None):
+    """Let only the sandbox role list, read and write the bucket. A new role
+    can take a few seconds before S3 accepts it as a principal, so retry."""
+    policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "SandboxRoleList",
+                "Effect": "Allow",
+                "Principal": {"AWS": role_arn},
+                "Action": ["s3:ListBucket"],
+                "Resource": "arn:aws:s3:::" + bucket,
+            },
+            {
+                "Sid": "SandboxRoleObjects",
+                "Effect": "Allow",
+                "Principal": {"AWS": role_arn},
+                "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                "Resource": "arn:aws:s3:::" + bucket + "/*",
+            },
+        ],
+    }
+    s3 = sb.client("s3")
+    last = None
+    for _ in range(12):
+        try:
+            s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(policy))
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "MalformedPolicy":
+                raise
+            last = exc
+            if progress:
+                progress("Waiting for the new role to be usable in the bucket policy...")
+            time.sleep(5)
+    raise SandboxError("S3 did not accept the sandbox role in the bucket policy: %s" % last)
 
 
 def attach_profile(sb, profile_arn, progress=None):
@@ -625,16 +659,28 @@ def delete_role_and_profile(sb, role):
             raise
         steps.append("profile already gone")
     try:
-        for name in iam.list_role_policies(RoleName=role)["PolicyNames"]:
-            iam.delete_role_policy(RoleName=role, PolicyName=name)
-        for pol in iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]:
-            iam.detach_role_policy(RoleName=role, PolicyArn=pol["PolicyArn"])
-        iam.delete_role(RoleName=role)
-        steps.append("role deleted")
+        iam.get_role(RoleName=role)
     except ClientError as exc:
         if _code(exc) != "NoSuchEntity":
             raise
         steps.append("role already gone")
+        return ", ".join(steps)
+    attached = [SSM_CORE_POLICY]
+    try:
+        attached = [p["PolicyArn"] for p in iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]]
+        for name in iam.list_role_policies(RoleName=role)["PolicyNames"]:
+            iam.delete_role_policy(RoleName=role, PolicyName=name)
+    except ClientError as exc:
+        if _code(exc) not in ("AccessDenied", "AccessDeniedException"):
+            raise
+    for arn in attached:
+        try:
+            iam.detach_role_policy(RoleName=role, PolicyArn=arn)
+        except ClientError as exc:
+            if _code(exc) != "NoSuchEntity":
+                raise
+    iam.delete_role(RoleName=role)
+    steps.append("role deleted")
     return ", ".join(steps)
 
 
