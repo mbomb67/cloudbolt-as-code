@@ -495,7 +495,8 @@ def install(resource, kube, env, tls_secret, progress=set_progress):
     progress("Step 6 of 9: running Helm (this takes several minutes)")
     ok, output = stormforge.run_helm(
         kube, values, CHART_VERSION, _helm_image(resource), [], progress, chart_args=CHART_ARGS,
-        release=RELEASE, namespace=NAMESPACE, installer=INSTALLER, create_namespace=True)
+        release=RELEASE, namespace=NAMESPACE, installer=INSTALLER, create_namespace=True,
+        label="JupyterHub")
     if output:
         logger.info("Helm output:\n%s", output)
     if not ok:

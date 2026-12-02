@@ -768,7 +768,7 @@ def _pod_problem(pod):
 
 def run_helm(kube, values, version, image, extra_env, progress=set_progress, chart_args=None,
              release=RELEASE, namespace=NAMESPACE, installer=INSTALLER, create_namespace=False,
-             uninstall=False):
+             uninstall=False, label=None):
     """Run `helm upgrade --install` (or `helm uninstall`) in a Job; returns (succeeded, helm output or the reason it failed).
 
     The defaults are the StormForge chart, release and namespace. Other charts
@@ -777,7 +777,8 @@ def run_helm(kube, values, version, image, extra_env, progress=set_progress, cha
     ``namespace`` (where the Job runs and the release lives), ``installer``
     (the Job's ServiceAccount, ClusterRoleBinding and name prefix) and
     ``create_namespace``. ``uninstall=True`` runs `helm uninstall`; ``values``,
-    ``version`` and ``chart_args`` are then ignored.
+    ``version`` and ``chart_args`` are then ignored. ``label`` names what is
+    being installed in progress messages (default: the StormForge agent).
     """
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
     name = f"{installer}-{stamp}"
@@ -808,7 +809,7 @@ def run_helm(kube, values, version, image, extra_env, progress=set_progress, cha
         kube.request("POST", job_path, body=_job_spec(
             name, image, version, extra_env, chart_args=chart_args, release=release, namespace=namespace,
             installer=installer, create_namespace=create_namespace, uninstall=uninstall))
-        succeeded, detail = _wait_for_job(kube, name, progress, namespace=namespace, uninstall=uninstall)
+        succeeded, detail = _wait_for_job(kube, name, progress, namespace=namespace, uninstall=uninstall, label=label)
         pod = _pod(kube, name, namespace)
         output = ""
         if pod is not None:
@@ -832,7 +833,7 @@ def run_helm(kube, values, version, image, extra_env, progress=set_progress, cha
                 logger.warning("Could not clean up %s: %s", path, exc)
 
 
-def _wait_for_job(kube, name, progress, namespace=NAMESPACE, uninstall=False):
+def _wait_for_job(kube, name, progress, namespace=NAMESPACE, uninstall=False, label=None):
     deadline = time.time() + JOB_DEADLINE_SECONDS + 60
     stuck_since = None
     while True:
@@ -857,7 +858,7 @@ def _wait_for_job(kube, name, progress, namespace=NAMESPACE, uninstall=False):
         if uninstall:
             progress("Waiting for Helm to uninstall the release" + (f" ({problem})" if problem else ""))
         else:
-            progress("Waiting for Helm to install the StormForge agent" + (f" ({problem})" if problem else ""))
+            progress(f"Waiting for Helm to install {label or 'the StormForge agent'}" + (f" ({problem})" if problem else ""))
         time.sleep(POLL_SECONDS)
 
 

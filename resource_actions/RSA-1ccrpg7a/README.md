@@ -18,7 +18,7 @@ Inputs: Operation (Install or upgrade, Uninstall) and TLS Secret Name (optional)
 5. Waits for the internal load balancer, stores the hub's generated service token in a connection info named `JupyterHub <cluster name>` with the label `jupyterhub`, and sets `notebook_hub_connection`, `notebook_hub_sizes` and `notebook_hub_namespace` on the cluster's environment.
 6. Checks that CloudBolt can reach the hub, then records `jupyterhub_url` and `jupyterhub_version` on the cluster.
 
-With a TLS Secret Name the proxy serves HTTPS on 443 from that `kubernetes.io/tls` Secret, which must already exist in the `jupyterhub` namespace.
+With a TLS Secret Name the proxy serves HTTPS on 443 from that `kubernetes.io/tls` Secret, which must already exist in the `jupyterhub` namespace. CloudBolt and browsers reach the hub at the load balancer's hostname, so the certificate must cover that name (or point a DNS name at the load balancer and change the ConnectionInfo's IP/Hostname to it), and CloudBolt must trust its CA.
 
 ## Uninstall
 Refuses while active Notebook Workspace resources use the hub. Otherwise it removes the Helm release, the volume claims and the namespace, confirms the load balancer service is gone, and removes the environment parameters and the connection info. It leaves the EBS CSI add-on and the `gp3` StorageClass.

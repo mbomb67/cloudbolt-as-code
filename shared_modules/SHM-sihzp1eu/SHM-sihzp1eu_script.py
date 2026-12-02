@@ -76,7 +76,8 @@ F_STATE = "notebook_ws_state"
 F_COLLABORATORS = "notebook_ws_collaborators"  # comma list of hub usernames
 F_CREATED_USERS = "notebook_ws_created_users"  # comma list of hub users CloudBolt created
 
-REQUEST_TIMEOUT = 30
+REQUEST_TIMEOUT = (10, 30)  # connect, read
+CONNECT_ATTEMPTS = 3
 POLL_SECONDS = 5
 
 # ---------------------------------------------------------------------------
@@ -200,13 +201,27 @@ class HubClient:
             kwargs.setdefault("proxies", get_proxies(url))
         except Exception:  # noqa: BLE001 - a proxy misconfiguration should not hide the real call
             kwargs.setdefault("proxies", {})
-        try:
-            response = requests.request(method, url, headers=headers, **kwargs)
-        except requests.exceptions.RequestException as exc:
-            raise HubError(
-                f"Could not reach the notebook hub at {self.base_url}: {exc}. "
-                "Check that the hub is running and that CloudBolt can reach it."
-            )
+        # A load balancer that is new or moving between zones can hand out an
+        # address that does not answer yet. A failed connect never reached the
+        # hub, so retrying it is safe for every method.
+        for attempt in range(CONNECT_ATTEMPTS):
+            try:
+                response = requests.request(method, url, headers=headers, **kwargs)
+                break
+            except requests.exceptions.ConnectionError as exc:
+                if attempt + 1 < CONNECT_ATTEMPTS:
+                    logger.warning("Could not connect to %s (attempt %s): %s", self.base_url, attempt + 1, exc)
+                    time.sleep(POLL_SECONDS)
+                    continue
+                raise HubError(
+                    f"Could not reach the notebook hub at {self.base_url}: {exc}. "
+                    "Check that the hub is running and that CloudBolt can reach it."
+                )
+            except requests.exceptions.RequestException as exc:
+                raise HubError(
+                    f"Could not reach the notebook hub at {self.base_url}: {exc}. "
+                    "Check that the hub is running and that CloudBolt can reach it."
+                )
         if response.status_code in expected:
             return response
         text = _error_text(response)
@@ -484,7 +499,14 @@ def hub_environments_for_group(group):
 
 def hub_env_options(group):
     """[(environment id, label), ...] for the order form's hub dropdown."""
-    return [(env.id, env.name) for env in hub_environments_for_group(group)]
+    options = []
+    for env in hub_environments_for_group(group):
+        try:
+            label = connection_for_env(env).name
+        except Exception:  # noqa: BLE001 - a broken hub still shows, by environment name
+            label = env.name
+        options.append((env.id, label))
+    return options
 
 
 def env_value(env, field_name):
