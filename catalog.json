@@ -121,7 +121,7 @@
     "name": "AI RAG Sandbox (AWS)",
     "description": "Orders a self-service GPU sandbox on AWS for retrieval-augmented generation: Ollama, Qdrant and Open WebUI on one EC2 GPU instance, with a per-sandbox S3 document bucket, cited answers, and day-2 actions to add users, change the GPU size, extend the lease, add documents and retire with a verified zero-orphan cleanup.",
     "path": "blueprints/BP-8q96hrmd",
-    "readme": null,
+    "readme": "blueprints/BP-8q96hrmd/README.md",
     "uses": [
       "orchestration_actions/HPA-qb0w86mi",
       "plugins/OHK-1rbtupnl",
@@ -132,7 +132,10 @@
       "resource_actions/RSA-vacor23z",
       "resource_actions/RSA-xitxxlpy"
     ],
-    "used_by": []
+    "used_by": [],
+    "packages": [
+      "packages/PKG-poak2gkz"
+    ]
   },
   {
     "id": "BP-9ph7xcok",
@@ -893,6 +896,20 @@
       "packages/PKG-bo8ensty",
       "packages/PKG-yrpqo1o0",
       "packages/PKG-xev1ob4t"
+    ]
+  },
+  {
+    "id": "XUI-xiz7q9j3",
+    "type": "extensions",
+    "name": "AI RAG Sandbox",
+    "description": "Adds a Sandbox tab to AI RAG Sandbox resources with the chat link, GPU, document and lease figures, endpoints, ingestion status, access details, and an upload form that sends documents to the sandbox's bucket and runs Add Documents.",
+    "path": "extensions/XUI-xiz7q9j3",
+    "readme": "extensions/XUI-xiz7q9j3/README.md",
+    "uses": [],
+    "used_by": [],
+    "enabled": true,
+    "packages": [
+      "packages/PKG-poak2gkz"
     ]
   },
   {
@@ -1869,6 +1886,21 @@
       "orchestration_actions/HPA-g8pqv6uv",
       "parameters/CF-8pif9mbf",
       "parameters/CF-yqmreb5m"
+    ]
+  },
+  {
+    "id": "PKG-poak2gkz",
+    "type": "packages",
+    "name": "AI RAG Sandbox",
+    "description": "Self-service GPU sandbox on AWS for retrieval-augmented generation (Ollama, Qdrant, Open WebUI) with its day-2 actions and the Sandbox tab.",
+    "path": "packages/PKG-poak2gkz",
+    "readme": "packages/PKG-poak2gkz/README.md",
+    "uses": [],
+    "used_by": [],
+    "version": "1.0.0",
+    "contents": [
+      "blueprints/BP-8q96hrmd",
+      "extensions/XUI-xiz7q9j3"
     ]
   },
   {

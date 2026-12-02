@@ -148,7 +148,15 @@ class Sandbox:
             raise SandboxError("The sandbox server %s is not on an AWS resource handler." % self.server.hostname)
         info = getattr(self.server, "ec2serverinfo", None)
         self.instance_id = getattr(info, "instance_id", None)
-        self.region = getattr(info, "ec2_region", None) or cfv(resource, "rag_region")
+        # A server whose instance never launched has no EC2 details; fall back
+        # to its aws_region parameter, its environment's region, then the resource.
+        environment = getattr(self.server, "environment", None)
+        self.region = (
+            getattr(info, "ec2_region", None)
+            or self.server.get_value_for_custom_field("aws_region")
+            or getattr(environment, "aws_region", None)
+            or cfv(resource, "rag_region")
+        )
         if not self.region:
             raise SandboxError("Cannot tell the AWS region of server %s." % self.server.hostname)
         self.tag_value = resource.global_id
