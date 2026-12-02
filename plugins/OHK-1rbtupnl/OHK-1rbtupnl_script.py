@@ -4,8 +4,9 @@ AI RAG Sandbox teardown: delete everything the sandbox created and prove it.
 Runs before CloudBolt deletes the resource. Terminates the EC2 instance and
 waits, deletes volumes left behind, the security group, the document bucket
 (every object) and the IAM role and instance profile, then queries the
-sandbox tag (Resource Groups Tagging API, confirmed per service) and fails
-unless zero orphans remain, so a resource is never deleted while it still
+sandbox tag (EC2 tag filters, S3 and IAM by name, and the Resource Groups
+Tagging API when the handler may call it) and fails unless zero orphans
+remain, so a resource is never deleted while it still
 costs money. The server record is retired with a decommission event, so
 CloudBolt keeps its history and does not decommission it a second time.
 
@@ -75,17 +76,18 @@ def run(job, resource=None, **kwargs):
         report.append("IAM role and profile %s: %s" % (role, rag.delete_role_and_profile(sb, role)))
 
         set_progress("Verifying cleanup by tag %s=%s..." % (rag.TAG_KEY, sb.tag_value))
-        orphans, tagged, unconfirmed = rag.find_orphans(sb, bucket, role, group_id)
+        orphans, tagged, unconfirmed, method = rag.find_orphans(sb, bucket, role, group_id)
     except rag.SandboxError as exc:
         return "FAILURE", "\n".join(report), str(exc)
     except Exception as exc:
         return "FAILURE", "\n".join(report), "AWS refused a teardown call: %s" % exc
 
-    report.append(
-        "Tag query %s=%s: %s ARN(s) in the tag index%s."
-        % (rag.TAG_KEY, sb.tag_value, len(tagged),
-           (", %s not yet removed from the index but confirmed deleted" % len(unconfirmed)) if unconfirmed else "")
-    )
+    report.append("Orphan check for tag %s=%s (%s)." % (rag.TAG_KEY, sb.tag_value, method))
+    if tagged:
+        report.append(
+            "Tag index lists %s ARN(s)%s."
+            % (len(tagged), (", %s of them already deleted (index lag)" % len(unconfirmed)) if unconfirmed else "")
+        )
     if orphans:
         report.append("Orphans: %s" % len(orphans))
         return "FAILURE", "\n".join(report), "Still present: %s" % "; ".join(orphans)

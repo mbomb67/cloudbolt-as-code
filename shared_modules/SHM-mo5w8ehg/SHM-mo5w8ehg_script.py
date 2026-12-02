@@ -641,34 +641,46 @@ def delete_role_and_profile(sb, role):
 def find_orphans(sb, bucket, role, group_id):
     """Everything tagged for this sandbox (or named for it) that still exists.
 
-    The Resource Groups Tagging API is the tag query; its index can lag behind
-    deletions, so each ARN it returns is confirmed with the owning service
-    before it counts. IAM roles and profiles and the bucket are also checked
-    by name, since IAM is not in that index everywhere.
+    Returns (orphans, tagged_arns, unconfirmed_arns, method). EC2 objects are
+    found by tag through EC2's own tag filters; the bucket and the IAM role
+    and profile by name, since IAM is not in every tag index. When the
+    handler may call the Resource Groups Tagging API (tag:GetResources), its
+    account-wide tag query runs too; that index can lag behind deletions, so
+    an ARN it returns counts only if the owning service still has it.
+    https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstances.html
     https://docs.aws.amazon.com/resourcegroupstagging/latest/APIReference/API_GetResources.html
     """
     orphans = []
-    tagged = []
-    tagging = sb.client("resourcegroupstaggingapi")
-    for page in tagging.get_paginator("get_resources").paginate(
-        TagFilters=[{"Key": TAG_KEY, "Values": [sb.tag_value]}]
-    ):
-        tagged.extend(m["ResourceARN"] for m in page.get("ResourceTagMappingList", []))
+    tagged, method = [], "EC2 tag filters plus S3 and IAM by name"
+    try:
+        tagging = sb.client("resourcegroupstaggingapi")
+        for page in tagging.get_paginator("get_resources").paginate(
+            TagFilters=[{"Key": TAG_KEY, "Values": [sb.tag_value]}]
+        ):
+            tagged.extend(m["ResourceARN"] for m in page.get("ResourceTagMappingList", []))
+        method = "Resource Groups Tagging API, " + method
+    except ClientError as exc:
+        if _code(exc) not in ("AccessDeniedException", "AccessDenied", "UnauthorizedOperation"):
+            raise
+        method += " (tag:GetResources not permitted for the handler)"
 
+    tag_filter = {"Name": "tag:" + TAG_KEY, "Values": [sb.tag_value]}
     ec2 = sb.ec2
-    live_instances = ec2.describe_instances(
-        Filters=[
-            {"Name": "tag:" + TAG_KEY, "Values": [sb.tag_value]},
-            {"Name": "instance-state-name", "Values": ["pending", "running", "shutting-down", "stopping", "stopped"]},
-        ]
-    )["Reservations"]
-    for res in live_instances:
+    for res in ec2.describe_instances(
+        Filters=[tag_filter, {"Name": "instance-state-name",
+                              "Values": ["pending", "running", "shutting-down", "stopping", "stopped"]}]
+    )["Reservations"]:
         for inst in res["Instances"]:
             orphans.append("instance %s (%s)" % (inst["InstanceId"], inst["State"]["Name"]))
-    for vol in ec2.describe_volumes(Filters=[{"Name": "tag:" + TAG_KEY, "Values": [sb.tag_value]}])["Volumes"]:
+    for vol in ec2.describe_volumes(Filters=[tag_filter])["Volumes"]:
         orphans.append("volume %s (%s)" % (vol["VolumeId"], vol["State"]))
-    for grp in ec2.describe_security_groups(Filters=[{"Name": "tag:" + TAG_KEY, "Values": [sb.tag_value]}])["SecurityGroups"]:
+    for grp in ec2.describe_security_groups(Filters=[tag_filter])["SecurityGroups"]:
         orphans.append("security group %s" % grp["GroupId"])
+    if group_id:
+        for eni in ec2.describe_network_interfaces(
+            Filters=[{"Name": "group-id", "Values": [group_id]}]
+        )["NetworkInterfaces"]:
+            orphans.append("network interface %s" % eni["NetworkInterfaceId"])
     if bucket:
         try:
             sb.client("s3").head_bucket(Bucket=bucket)
@@ -687,13 +699,12 @@ def find_orphans(sb, bucket, role, group_id):
             except ClientError as exc:
                 if _code(exc) != "NoSuchEntity":
                     raise
-    confirmed = set(orphans)
     unconfirmed = []
     for arn in tagged:
         key = arn.split(":")[-1].split("/")[-1]
-        if not any(key in o for o in confirmed):
+        if not any(key in o for o in orphans):
             unconfirmed.append(arn)
-    return orphans, tagged, unconfirmed
+    return orphans, tagged, unconfirmed, method
 
 
 # ---------------------------------------------------------------------------
