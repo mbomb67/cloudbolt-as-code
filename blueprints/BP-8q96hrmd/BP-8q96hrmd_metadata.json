@@ -1,0 +1,215 @@
+{
+    "any_group_can_deploy": false,
+    "auto_historical_resources": false,
+    "deployment_items": [
+        {
+            "all_environments_enabled": true,
+            "allowed_os_families": [
+                "Ubuntu"
+            ],
+            "applications": null,
+            "deploy_seq": 1,
+            "description": "The GPU server, from a GPU image such as the AWS Deep Learning Base GPU AMI.",
+            "environment_selection_orchestration": null,
+            "execute_in_parallel": false,
+            "hostname_template": "rag-sandbox-00X",
+            "id": "BDI-1txyniny",
+            "name": "GPU Server",
+            "os_build": null,
+            "rate": null,
+            "restrict_applications": false,
+            "show_on_order_form": true,
+            "tier_type": "server"
+        },
+        {
+            "action_name": "Configure Sandbox Access",
+            "continue_on_failure": false,
+            "dependencies": {
+                "hook": "plugins/OHK-rd3pnbf7"
+            },
+            "deploy_seq": 2,
+            "description": "Creates the document bucket, IAM role and profile and chat UI security group.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-60hxel2x",
+            "name": "Configure Sandbox Access",
+            "parameter_defaults": [],
+            "rate": null,
+            "run_on_scale_up": true,
+            "show_on_order_form": false,
+            "tier_type": "plugin"
+        },
+        {
+            "action_name": "Install RAG Stack",
+            "continue_on_failure": false,
+            "dependencies": {
+                "hook": "plugins/OHK-j4yv7gxw"
+            },
+            "deploy_seq": 3,
+            "description": "Installs Ollama, Qdrant and Open WebUI over SSM and creates the owner's account.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-tymhl3yj",
+            "name": "Install RAG Stack",
+            "parameter_defaults": [],
+            "rate": null,
+            "run_on_scale_up": true,
+            "show_on_order_form": false,
+            "tier_type": "plugin"
+        }
+    ],
+    "deployment_permissions": [],
+    "description": "Orders a self-service GPU sandbox on AWS for retrieval-augmented generation: Ollama, Qdrant and Open WebUI on one EC2 GPU instance, with a per-sandbox S3 document bucket, cited answers, and day-2 actions to add users, change the GPU size, extend the lease, add documents and retire with a verified zero-orphan cleanup.",
+    "favorited": false,
+    "icon": "",
+    "id": "BP-8q96hrmd",
+    "is_orderable": true,
+    "labels": [],
+    "last_updated": "2026-12-02",
+    "management_actions": [
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-xitxxlpy"
+            },
+            "enabled": true,
+            "label": "Add User"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-kc2ct2uo"
+            },
+            "enabled": true,
+            "label": "Change GPU Size"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-vacor23z"
+            },
+            "enabled": true,
+            "label": "Extend Lease"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-2a66jhvb"
+            },
+            "enabled": true,
+            "label": "Add Documents"
+        }
+    ],
+    "metadata_version": "2026.1.0",
+    "name": "AI RAG Sandbox (AWS)",
+    "parameters": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "constraints": "Unconstrained",
+            "description": "The sandbox's lease; Extend Lease moves it out.",
+            "destination": "Resource",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "gen_options_hooks": [
+                {
+                    "dependencies": {
+                        "orchestration_hook": "orchestration_actions/HPA-qb0w86mi"
+                    },
+                    "enabled": true,
+                    "name": "Generate options for 'Expiration Date'"
+                }
+            ],
+            "global_options": [],
+            "id": "CF-kikjrmqr",
+            "label": "Expiration Date",
+            "name": "expiration_date",
+            "options": [],
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "DT",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "constraints": "Unconstrained",
+            "description": "Open model the assistant answers with; the 3B model is fastest on a T4.",
+            "destination": "Resource",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [
+                "llama3.2:3b",
+                "llama3.1:8b",
+                "granite3.3:8b",
+                "mistral:7b"
+            ],
+            "id": "CF-sgfl4i93",
+            "label": "Chat Model",
+            "name": "rag_chat_model",
+            "options": [],
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": true,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "constraints": "Unconstrained",
+            "description": "Network (CIDR) allowed to open the sandbox's chat UI; defaults to 10.0.0.0/8.",
+            "destination": "Resource",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "id": "CF-p352rf59",
+            "label": "Allowed Network",
+            "name": "rag_allowed_cidr",
+            "options": [],
+            "placeholder": "10.0.0.0/8",
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": true,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "resource_name_template": null,
+    "resource_type": {
+        "categories": [],
+        "description": null,
+        "icon": "fas fa-robot",
+        "id": "RT-iep5ji8z",
+        "internal_only": false,
+        "label": "AI RAG Sandbox",
+        "lifecycle": "ACTIVE",
+        "list_view_columns": [],
+        "name": "rag_sandbox",
+        "plural_label": "AI RAG Sandboxes"
+    },
+    "sequence": 0,
+    "show_recipient_field_on_order_form": false,
+    "teardown_items": [
+        {
+            "action_name": "Retire Sandbox",
+            "continue_on_failure": false,
+            "dependencies": {
+                "hook": "plugins/OHK-1rbtupnl"
+            },
+            "deploy_seq": -1,
+            "description": "Deletes the instance, volumes, security group, bucket and IAM role, and proves zero orphans by tag.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-ei160nw7",
+            "name": "Retire Sandbox",
+            "parameter_defaults": [],
+            "rate": null,
+            "run_on_scale_up": true,
+            "show_on_order_form": false,
+            "tier_type": "teardown_plugin"
+        }
+    ]
+}
