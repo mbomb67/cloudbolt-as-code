@@ -41,4 +41,5 @@ Mirror the three images and point `IMAGES` in `shared_modules/SHM-mo5w8ehg` at t
 
 ## Caveats
 - The chat UI is plain HTTP on port 80 inside the allowed network; put the site's TLS proxy in front for production, and connect Open WebUI to the site's identity provider instead of passwords.
+- GPU capacity is per availability zone and the sandbox's subnet fixes its zone. When AWS has no capacity for the new size, Change GPU Size puts the old size back and starts the sandbox again; retry later or pick another size. Stopping a GPU instance can take several minutes.
 - Generated passwords cross SSM inside the script, which SSM deletes after sending; nothing secret is written to SSM output.
