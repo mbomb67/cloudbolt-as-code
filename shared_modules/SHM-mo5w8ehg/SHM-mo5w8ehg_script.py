@@ -533,7 +533,7 @@ def change_instance_type(sb, target, progress):
     https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyInstanceAttribute.html
     """
     ec2 = sb.ec2
-    current, _zone, quota_note = check_gpu_change(sb, target)
+    current, zone, quota_note = check_gpu_change(sb, target)
     progress("Preflight passed (%s). Stopping %s (%s)..." % (quota_note, sb.instance_id, current))
     ec2.stop_instances(InstanceIds=[sb.instance_id])
     ec2.get_waiter("instance_stopped").wait(
@@ -557,7 +557,13 @@ def change_instance_type(sb, target, progress):
             ec2.get_waiter("instance_running").wait(InstanceIds=[sb.instance_id])
         except (ClientError, BotoCoreError) as exc2:
             raise SandboxError("Start on %s failed (%s) and restoring %s failed: %s" % (target, exc, current, exc2))
-        raise SandboxError("EC2 could not start the sandbox on %s: %s. It runs on %s again." % (target, exc, current))
+        reason = str(exc).rstrip(".")
+        if isinstance(exc, ClientError) and _code(exc) == "InsufficientInstanceCapacity":
+            # Capacity is per zone and changes minute to minute; the instance's
+            # subnet pins the zone, so the only remedies are a retry or another type.
+            # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/troubleshooting-launch.html#troubleshooting-launch-capacity
+            reason = "AWS has no %s capacity in %s right now. Try again later or pick another size" % (target, zone)
+        raise SandboxError("EC2 could not start the sandbox on %s: %s. It runs on %s again." % (target, reason, current))
     progress("Instance running on %s; waiting for the SSM agent..." % target)
     if not wait_for_ssm(sb):
         raise SandboxError("The instance runs on %s but the SSM agent did not come online in 15 minutes." % target)
