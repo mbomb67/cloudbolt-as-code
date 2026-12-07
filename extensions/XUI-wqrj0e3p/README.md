@@ -8,7 +8,7 @@ Scanning changes nothing on the server (installing updates is a separate action,
 
 1. **Collect.** A CloudBolt job runs `vuln_scan.sh` on the server as root, through the same script channel Remote Scripts use. The script fetches the Syft inventory tool (from the appliance, or from github.com when the appliance cannot be reached), writes a software list and sends it back to the appliance.
    On the server the inventory tool runs from `/var/tmp`, or from `/root` or `/opt` when `/var/tmp` does not allow programs to run, and is removed after each run. By default the software list skips network and automounted file systems, container storage (`/var/lib/docker`, `/var/lib/containers`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/rancher`) and `/snap`; more paths can be added in the settings. A software list larger than 100 MB compressed or 512 MB uncompressed is refused.
-2. **Match.** On the appliance, Grype compares the software list with the vulnerability database. The scanner runs as the CloudBolt service account, not as root.
+2. **Match.** On the appliance, Grype compares the software list with the vulnerability database. The scanner runs as the CloudBolt service account, not as root. Each source package is matched once and the result copied to the packages built from it, and the match runs under a 1 GiB Go memory limit.
 3. **Store.** The findings go into one SQLite file, `/var/opt/cloudbolt/proserv/vulnerabilities/findings.db`. The CloudBolt database is not touched.
 4. **Show.** The tab reads one page at a time from that file, filtered on the server side.
 
@@ -99,7 +99,7 @@ Turn on **Install updates** on the settings page and the extension creates a ser
 - Extra folders the software list skips, one absolute path per line, at most 20. System, container and network folders are always skipped.
 - Whether the tab shows on every Linux and Windows server or only on servers labelled `Vulnerabilities`.
 - Scan new servers after they are built (off by default).
-- Vulnerability matches at once on the appliance, for scans and the nightly re-match (1 to 4, default 1). Each can use more than a gigabyte of memory; further scans wait for a free slot.
+- Vulnerability matches at once on the appliance, for scans and the nightly re-match (1 to 4, default 1). A large server's match can need several hundred megabytes; the scan's job log shows how much it used. Further scans wait for a free slot.
 - Servers scanned at once by the weekly inventory and by Scan all servers on a resource (1 to 10, default 4).
 
 An Unassigned group is never scanned or re-matched by any job. The nightly job removes the stored results of deleted servers and of servers moved to an Unassigned group; with that job off they stay in the results until it is run by hand.

@@ -33,10 +33,13 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
+import time
 import zlib
 
 from utilities.logger import ThreadLogger
 
+from . import vuln_fold
 from . import vuln_match
 from . import vuln_msrc
 from . import vuln_store as store
@@ -75,6 +78,44 @@ MATCH_TIMEOUT = 15 * 60
 QUICK_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = (10, 300)  # connect, read (seconds)
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
+
+# A soft limit on the Go heap of the match (GOMEMLIMIT). Below it nothing changes; near it the garbage collector
+# runs more often instead of letting the heap double. It never stops the scanner (the Go runtime caps the extra
+# collection work), so a match whose live data is larger than this only runs slower. Grype v0.122.1 is built
+# with Go 1.26 (go.mod) and never sets a memory limit itself, so the runtime honours the variable:
+# https://pkg.go.dev/runtime#hdr-Environment_Variables
+MATCH_GO_MEMORY_LIMIT = "1GiB"
+
+# The compact report: JSON Lines, a header line and one line per match carrying only the fields
+# vuln_match._one_match reads. Grype's template output (-o template --template <file>) is a Go text/template
+# (no HTML escaping) run on the report's Document, with the sprig functions plus a few of Grype's own
+# (grype/presenter/template/presenter.go in v0.122.1):
+#     https://github.com/anchore/grype/blob/v0.122.1/grype/presenter/template/presenter.go
+# The field names are those of grype/presenter/models (Document, Match, Vulnerability, Fix, KnownExploited,
+# EPSS, Artifact) in the same release:
+#     https://github.com/anchore/grype/tree/v0.122.1/grype/presenter/models
+# Written with [[ and ]] and turned into Go's delimiters below, so no literal double braces sit in this file.
+_REPORT_TEMPLATE_SOURCE = """\
+[[- toRawJson (dict "kind" "header" "distro" .Distro "descriptor" (dict "db" .Descriptor.DB)) ]]
+[[ range $m := .Matches -]]
+[[- $known := list -]]
+[[- range $m.Vulnerability.KnownExploited -]][[- $known = append $known (dict "cve" .CVE) -]][[- end -]]
+[[- $epss := list -]]
+[[- range $m.Vulnerability.EPSS -]][[- $epss = append $epss (dict "epss" .EPSS) -]][[- end -]]
+[[- $related := list -]]
+[[- range $m.RelatedVulnerabilities -]]
+[[- $relatedKnown := list -]]
+[[- range .KnownExploited -]][[- $relatedKnown = append $relatedKnown (dict "cve" .CVE) -]][[- end -]]
+[[- $relatedEpss := list -]]
+[[- range .EPSS -]][[- $relatedEpss = append $relatedEpss (dict "epss" .EPSS) -]][[- end -]]
+[[- $related = append $related (dict "id" .ID "knownExploited" $relatedKnown "epss" $relatedEpss) -]]
+[[- end -]]
+[[- $locations := list -]]
+[[- range $m.Artifact.Locations -]][[- $locations = append $locations (dict "path" .RealPath) -]][[- end -]]
+[[- toRawJson (dict "vulnerability" (dict "id" $m.Vulnerability.ID "severity" $m.Vulnerability.Severity "dataSource" $m.Vulnerability.DataSource "fix" (dict "state" $m.Vulnerability.Fix.State "versions" $m.Vulnerability.Fix.Versions) "knownExploited" $known "epss" $epss "risk" $m.Vulnerability.Risk) "relatedVulnerabilities" $related "artifact" (dict "name" $m.Artifact.Name "version" $m.Artifact.Version "type" $m.Artifact.Type "locations" $locations)) ]]
+[[ end -]]
+"""
+REPORT_TEMPLATE = _REPORT_TEMPLATE_SOURCE.replace("[[", "{" + "{").replace("]]", "}" + "}")
 
 URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -280,6 +321,7 @@ def _grype_env(match):
             "GRYPE_DB_VALIDATE_AGE": "false",
             # Otherwise every run hashes the 3.6 GB database.
             "GRYPE_DB_VALIDATE_BY_HASH_ON_START": "false",
+            "GOMEMLIMIT": MATCH_GO_MEMORY_LIMIT,
         })
     else:
         # Grype's own default for the download is 5 minutes, too short for the 207 MB archive on a slow link.
@@ -374,21 +416,98 @@ def _run(argv, env, timeout, what, stdout=None):
     except OSError as exc:
         raise ToolError("{} could not be started.".format(what), "{}: {}".format(type(exc).__name__, exc))
     err = _tail(done.stderr.decode("utf-8", "replace") if done.stderr else "")
-    if done.returncode < 0:
-        # subprocess reports a process the kernel or a person stopped with a signal as -signal. Signal 9 during
-        # the match is almost always the kernel's out-of-memory killer.
-        signal_number = -done.returncode
+    _check_exit(done.returncode, err, what)
+    if stdout is not None:
+        return ""
+    return done.stdout.decode("utf-8", "replace") if done.stdout else ""
+
+
+def _check_exit(returncode, err, what):
+    """Raise ToolError for a process that was stopped by a signal or exited non-zero; err is the redacted tail
+    of its stderr. subprocess reports a signal as a negative return code."""
+    if returncode < 0:
+        # A process the kernel or a person stopped with a signal is -signal. Signal 9 during the match is
+        # almost always the kernel's out-of-memory killer.
+        signal_number = -returncode
         if what == MATCH_WHAT:
             public = OUT_OF_MEMORY if signal_number == 9 else "The scanner was stopped by signal {}.".format(signal_number)
         else:
             public = "{} was stopped by signal {}.".format(what, signal_number)
         raise ToolError(public, "signal {}: {}".format(signal_number, err))
-    if done.returncode != 0:
-        raise ToolError("{} failed (exit code {}).".format(what, done.returncode),
-                        "exit {}: {}".format(done.returncode, err))
-    if stdout is not None:
-        return ""
-    return done.stdout.decode("utf-8", "replace") if done.stdout else ""
+    if returncode != 0:
+        raise ToolError("{} failed (exit code {}).".format(what, returncode), "exit {}: {}".format(returncode, err))
+
+
+def _service_identity():
+    """The user, group and extra groups to run a scanner under: the CloudBolt service account when this runs as
+    root (it parses files a scanned server sent), else nothing."""
+    if _is_root():
+        ids = _service_ids()
+        if ids is not None:
+            return {"user": ids[0], "group": ids[1], "extra_groups": []}
+    return {}
+
+
+def _run_measured(argv, env, timeout, what, stdout=None):
+    """_run for the match, and returns the child's peak memory: the maximum resident set size os.wait4 reports
+    (ru_maxrss, kilobytes on Linux; https://docs.python.org/3/library/os.html#os.wait4), or None when it
+    could not be read. Same identity, signal and timeout handling as _run. stderr goes to a work file, not a
+    pipe, so a chatty scanner cannot block on a full pipe. Raises ToolError."""
+    identity = _service_identity()
+    err_fd, err_path = tempfile.mkstemp(dir=store.WORK_DIR, prefix="grype-", suffix=".err")
+    timed_out = []
+    holder = []
+
+    def stop():
+        timed_out.append(True)
+        holder[0].kill()
+
+    try:
+        with os.fdopen(err_fd, "wb") as err_handle:
+            if identity:
+                try:
+                    store.own(err_path)
+                except (OSError, LookupError):
+                    pass
+            try:
+                proc = subprocess.Popen(
+                    # Never a pipe: nothing reads it while wait4 waits, so a full pipe would hang the scanner.
+                    argv, env=env, stdin=subprocess.DEVNULL, stdout=stdout if stdout is not None else subprocess.DEVNULL,
+                    stderr=err_handle, **identity,
+                )
+            except OSError as exc:
+                raise ToolError("{} could not be started.".format(what), "{}: {}".format(type(exc).__name__, exc))
+            holder.append(proc)
+            timer = threading.Timer(timeout, stop)
+            timer.start()
+            peak_kb = None
+            try:
+                try:
+                    _, status, usage = os.wait4(proc.pid, 0)
+                    peak_kb = int(usage.ru_maxrss) or None
+                    # Popen must not wait for the process again: it is already reaped.
+                    proc.returncode = os.waitstatus_to_exitcode(status)
+                except ChildProcessError:
+                    proc.wait()  # reaped elsewhere; the exit status is whatever Popen can still tell
+            finally:
+                timer.cancel()
+        if timed_out and proc.returncode == -9:
+            raise ToolError("{} took longer than {} minutes and was stopped.".format(what, max(timeout // 60, 1)),
+                            "timeout after {}s: {}".format(timeout, " ".join(argv[:3])))
+        try:
+            with open(err_path, "rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(handle.tell() - REDACT_INPUT, 0))
+                err = _tail(handle.read().decode("utf-8", "replace"))
+        except OSError:
+            err = ""
+        _check_exit(proc.returncode, err, what)
+        return peak_kb
+    finally:
+        try:
+            os.unlink(err_path)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- downloads
@@ -714,49 +833,92 @@ def update_database(progress=None):
 
 
 # ---------------------------------------------------------------- match
+def _read_sbom(sbom_gz_path):
+    """The stored software list (gzip syft-json) as a dict, inflated no further than MAX_SBOM_BYTES."""
+    try:
+        with gzip.open(sbom_gz_path, "rb") as source:
+            doc = json.load(vuln_match._LimitedReader(source))
+    except vuln_match._TooLarge:
+        raise ToolError("The software list is larger than the limit.",
+                        "inflated past {} bytes".format(vuln_match.MAX_SBOM_BYTES))
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError, RecursionError, ValueError) as exc:
+        raise ToolError("The stored software list could not be read.", "{}: {}".format(type(exc).__name__, exc))
+    if not isinstance(doc, dict):
+        raise ToolError("The stored software list could not be read.", "not a JSON object")
+    return doc
+
+
 def match(sbom_gz_path, out_json_path):
-    """Run Grype on a stored software list (a gzip syft-json file) and write
-    its JSON report to out_json_path. The shared scanner lock keeps a database
-    update from replacing the database mid-run."""
+    """Run Grype on a stored software list (a gzip syft-json file) and write its compact report (JSON Lines,
+    REPORT_TEMPLATE) to out_json_path. The software list is first folded (vuln_fold.fold_sbom: each source
+    package is matched once; a failure there is logged and the list is used as it is). The shared scanner lock
+    keeps a database update from replacing the database mid-run. Returns {"plan": the fold plan to give
+    vuln_fold.unfold, "peak_kb": the scanner's peak memory or None, "seconds": float, "report_bytes": int}."""
+    started = time.monotonic()
     _prepare_dirs()
     fd, plain = tempfile.mkstemp(dir=store.WORK_DIR, prefix="sbom-", suffix=".json")
     out_fd, out_temp = tempfile.mkstemp(dir=store.WORK_DIR, prefix="grype-", suffix=".out")
     os.close(out_fd)
+    tmpl_fd, template = tempfile.mkstemp(dir=store.WORK_DIR, prefix="report-", suffix=".tmpl")
+    plan = {"groups": []}
     try:
         try:
-            # The scanner runs as the service account, so it must be able to read the copy and write the report.
+            # Written first, so the descriptor is closed on every path below.
+            with os.fdopen(tmpl_fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(REPORT_TEMPLATE)
+            # The scanner runs as the service account, so it must be able to read the copies and write the report.
             if _is_root():
-                store.own(plain)
-                store.own(out_temp)
-            with os.fdopen(fd, "wb") as target, gzip.open(sbom_gz_path, "rb") as source:
-                copied = 0
-                while True:
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    copied += len(chunk)
-                    if copied > vuln_match.MAX_SBOM_BYTES:
-                        raise ToolError("The software list is larger than the limit.",
-                                        "inflated past {} bytes".format(vuln_match.MAX_SBOM_BYTES))
-                    target.write(chunk)
-        except (OSError, EOFError, zlib.error) as exc:
+                for path in (plain, out_temp, template):
+                    store.own(path)
+        except (OSError, LookupError) as exc:
+            os.close(fd)
+            raise ToolError("The scanner's work files could not be written.", "{}: {}".format(type(exc).__name__, exc))
+        try:
+            doc = _read_sbom(sbom_gz_path)
+        except ToolError:
+            os.close(fd)
+            raise
+        try:
+            doc, plan = vuln_fold.fold_sbom(doc)
+        except Exception:
+            # Folding is only an optimisation and must never fail a scan: match the list as it was stored.
+            logger.exception("Vulnerabilities: folding the software list failed; matching it unfolded")
+            plan = {"groups": []}
+            try:
+                doc = _read_sbom(sbom_gz_path)
+            except ToolError:
+                os.close(fd)
+                raise
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as target:
+                json.dump(doc, target, separators=(",", ":"))
+        except (OSError, ValueError, RecursionError) as exc:
             raise ToolError("The stored software list could not be read.", "{}: {}".format(type(exc).__name__, exc))
+        doc = None  # the list is on disk; do not hold it while the scanner runs
         with _locked(False):
             if not os.path.isfile(grype_path()):
                 raise ToolError("The scanner program is not installed. A CloudBolt admin can set it up on the "
                                 "Vulnerability Settings page.")
-            # `sbom:<file>` is Grype's input scheme for a Syft SBOM. The report goes to stdout (-o json) and is
-            # written to the file here, which works on every Grype version.
-            # https://oss.anchore.com/docs/reference/grype/configuration/
-            with open(out_temp, "wb") as handle:
-                _run([grype_path(), "sbom:" + plain, "-o", "json", "-q"], _grype_env(True), MATCH_TIMEOUT,
-                     MATCH_WHAT, stdout=handle)
-        if os.path.getsize(out_temp) == 0:
+            # `sbom:<file>` is Grype's input scheme for a Syft SBOM. `-o template --template <file>` prints the
+            # report with the Go template REPORT_TEMPLATE, and `--file <path>` (long form only) streams it to
+            # the file instead of building the whole report in memory and writing it to stdout; the file is
+            # opened with O_TRUNC and nothing goes to stdout then. Sources in Grype v0.122.1:
+            #   cmd/grype/cli/options/grype.go (the -o, --template and --file options),
+            #   internal/format/writer.go (a file output streams, stdout buffers the report twice),
+            #   grype/presenter/json/presenter.go (the JSON presenter marshals the whole document first).
+            # https://github.com/anchore/grype/tree/v0.122.1
+            peak_kb = _run_measured(
+                [grype_path(), "sbom:" + plain, "-o", "template", "--template", template, "--file", out_temp, "-q"],
+                _grype_env(True), MATCH_TIMEOUT, MATCH_WHAT, stdout=subprocess.DEVNULL)
+        report_bytes = os.path.getsize(out_temp)
+        if report_bytes == 0:
             raise ToolError("The scanner produced no report.")
         store.own(out_temp)
         os.replace(out_temp, out_json_path)
+        return {"plan": plan, "peak_kb": peak_kb, "seconds": round(time.monotonic() - started, 1),
+                "report_bytes": report_bytes}
     finally:
-        for path in (plain, out_temp):
+        for path in (plain, out_temp, template):
             try:
                 os.unlink(path)
             except OSError:

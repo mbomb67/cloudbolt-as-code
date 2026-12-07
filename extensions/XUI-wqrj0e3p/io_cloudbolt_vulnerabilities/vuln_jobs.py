@@ -57,7 +57,7 @@ from jobs.models import Job
 from utilities.events import add_server_event
 from utilities.logger import ThreadLogger
 
-from . import vuln_db, vuln_hooks, vuln_match, vuln_msrc, vuln_repo, vuln_store as store, vuln_tools as tools
+from . import vuln_db, vuln_fold, vuln_hooks, vuln_match, vuln_msrc, vuln_repo, vuln_store as store, vuln_tools as tools
 
 logger = ThreadLogger(__name__)
 
@@ -1041,13 +1041,16 @@ def _fail(job, server, scan_id, started, began, message, reason=""):
 def match_and_parse(sbom_path, out_json, progress=None):
     """The one place heavy matching work happens, for a scan and for the nightly re-match: takes one of
     the appliance's match slots (store.match_slot, as many at once as the setting "Vulnerability matches
-    at once" says), runs the scanner on the stored software list (tools.match), loads its JSON report,
-    reduces it (vuln_match.parse_grype), deletes the work files and returns what parse_grype returns. The
-    slot is held until the big report document has been released, so it covers exactly the memory-heavy
-    span. progress(message), when given, is told when the call has to wait for a slot and when the wait
-    is over; it must be safe to call from the calling thread. A scan that is waiting for a slot holds
-    no other lock, so never call this while holding a match slot. Raises ScanFailed (report too large),
-    tools.ToolError (scanner problems) or store.StoreError ("The scanner is busy": no slot in time)."""
+    at once" says), runs the scanner on the stored software list (tools.match, which folds the packages
+    built from one source package into one), reads its compact report one line at a time
+    (vuln_match.parse_report), copies the folded packages' matches back to each package built from the
+    source (vuln_fold.unfold), deletes the work files and returns what parse_report returns plus
+    "stats": {"peak_mb", "seconds", "matches"}. The slot is held until the matches are unfolded, so it
+    covers the memory-heavy span. progress(message), when given, is told when the call has to wait for a
+    slot and when the wait is over; it must be safe to call from the calling thread. A scan that is
+    waiting for a slot holds no other lock, so never call this while holding a match slot. Raises
+    ScanFailed (report too large or unreadable), tools.ToolError (scanner problems) or store.StoreError
+    ("The scanner is busy": no slot in time)."""
     try:
         slots = int(store.get_settings()["rematch_workers"])
     except Exception:
@@ -1062,16 +1065,30 @@ def match_and_parse(sbom_path, out_json, progress=None):
     with store.match_slot(slots, on_wait=waiting):
         if waited:
             _say(progress, MATCHING)
-        document = None
         try:
-            tools.match(sbom_path, out_json)
+            ran = tools.match(sbom_path, out_json)
             if os.path.getsize(out_json) > MAX_REPORT_BYTES:
                 raise ScanFailed("The scanner's report is larger than the limit.")
-            with open(out_json, encoding="utf-8") as handle:
-                document = json.load(handle)
-            return vuln_match.parse_grype(document)
+            try:
+                parsed = vuln_match.parse_report(out_json)
+            except vuln_match.NoReport:
+                raise ScanFailed("The scanner produced no report.")
+            except (ValueError, OSError):
+                raise ScanFailed("The scanner's report could not be read.")
+            ran = ran if isinstance(ran, dict) else {}
+            parsed["matches"] = vuln_fold.unfold(parsed["matches"], ran.get("plan") or {"groups": []})
+            peak_kb = ran.get("peak_kb")
+            stats = {
+                "peak_mb": int(round(peak_kb / 1024.0)) if isinstance(peak_kb, (int, float)) and peak_kb > 0 else None,
+                "seconds": int(round(ran.get("seconds") or 0)),
+                "matches": len(parsed["matches"]),
+            }
+            parsed["stats"] = stats
+            logger.info("Vulnerabilities: matched %s records in %s s, scanner peak memory %s",
+                        stats["matches"], stats["seconds"],
+                        "{} MB".format(stats["peak_mb"]) if stats["peak_mb"] is not None else "not measured")
+            return parsed
         finally:
-            document = None  # release the report before the slot is given back
             try:
                 os.unlink(out_json)
             except OSError:
@@ -1365,7 +1382,16 @@ def _run(job, server, scan_id, cfg, upload_url, targets_tools, token, pull, star
     message = "Scan of {} finished: {} packages, {} known vulnerabilities ({} critical, {} high).".format(
         server.hostname, facts["packages"], summary["vulns"], summary["vuln_critical"], summary["vuln_high"])
     add_server_event("MODIFICATION", server, "Vulnerability scan finished: " + message, job=job)
-    outputs = {"scan_id": scan_id, "status": "completed", "packages": facts["packages"], "findings": findings}
+    stats = parsed_grype.get("stats") or {}
+    if stats.get("seconds") is not None:
+        message += " The match took {} s{}.".format(
+            stats["seconds"],
+            " and up to {} MB of memory".format(stats["peak_mb"]) if stats.get("peak_mb") is not None else "")
+    outputs = {"scan_id": scan_id, "status": "completed", "packages": facts["packages"], "findings": findings,
+               "match_peak_mb": stats.get("peak_mb"), "match_seconds": stats.get("seconds")}
+    if isinstance(row, dict):
+        # True when the new matches are identical to the stored ones (vuln_db.replace_server).
+        outputs["unchanged"] = bool(row.get("unchanged"))
     for key in ("critical", "high", "medium", "low", "unknown", "kev", "cves", "vulns", "vuln_critical",
                 "vuln_high", "vuln_medium", "vuln_low", "vuln_unknown", "vuln_fixable"):
         outputs[key] = summary[key]

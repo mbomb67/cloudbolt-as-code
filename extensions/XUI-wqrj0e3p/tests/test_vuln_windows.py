@@ -678,7 +678,8 @@ class RematchTests(base.Base):
         def fake_match(path, out):
             self.linux_matched.append(os.path.basename(path))
             with open(out, "w", encoding="utf-8") as handle:
-                json.dump({"matches": []}, handle)
+                handle.write(json.dumps({"kind": "header"}) + "\n")
+            return {"plan": {"groups": []}, "peak_kb": None, "seconds": 0.1, "report_bytes": 17}
 
         def msrc_match(facts, index=None):
             base.main_thread_only("vuln_msrc.match")
