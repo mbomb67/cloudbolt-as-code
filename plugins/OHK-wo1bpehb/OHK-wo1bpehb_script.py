@@ -27,6 +27,7 @@ Entry point: run(job, resource, **kwargs) -> (status, output_msg, error_msg)
 
 import json
 import time
+import urllib.parse
 
 from botocore.exceptions import ClientError
 
@@ -236,6 +237,22 @@ def _create_addon(eks, cluster_name, addon, progress, **extra):
     _wait_addon(eks, cluster_name, addon, progress)
 
 
+def _trust_statements(document):
+    """A comparable form of a trust policy: (effect, principals, actions) per statement, order ignored."""
+    statements = document.get("Statement") or []
+    if isinstance(statements, dict):
+        statements = [statements]
+    result = set()
+    for st in statements:
+        principal = st.get("Principal") or {}
+        services = principal.get("Service") if isinstance(principal, dict) else principal
+        services = [services] if isinstance(services, str) else list(services or [])
+        actions = st.get("Action") or []
+        actions = [actions] if isinstance(actions, str) else list(actions)
+        result.add((st.get("Effect"), tuple(sorted(services)), tuple(sorted(actions))))
+    return result
+
+
 def _ensure_csi_role(iam, partition):
     """Create or reuse the role EKS Pod Identity gives the EBS CSI controller; returns its ARN.
 
@@ -244,7 +261,7 @@ def _ensure_csi_role(iam, partition):
     https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/create_role.html
     https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/attach_role_policy.html
     """
-    trust = json.dumps({
+    trust_doc = {
         "Version": "2012-10-17",
         "Statement": [{
             "Sid": "AllowEksAuthToAssumeRoleForPodIdentity",
@@ -252,10 +269,19 @@ def _ensure_csi_role(iam, partition):
             "Principal": {"Service": "pods.eks.amazonaws.com"},
             "Action": ["sts:AssumeRole", "sts:TagSession"],
         }],
-    })
+    }
+    trust = json.dumps(trust_doc)
     try:
         role = iam.get_role(RoleName=CSI_ROLE_NAME)["Role"]
-        iam.update_assume_role_policy(RoleName=CSI_ROLE_NAME, PolicyDocument=trust)
+        # Rewrite the trust policy only when it differs, so reusing the role on a
+        # later install needs no iam:UpdateAssumeRolePolicy. boto3 returns
+        # AssumeRolePolicyDocument already decoded to a dict.
+        # https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_role.html
+        current = role.get("AssumeRolePolicyDocument") or {}
+        if isinstance(current, str):
+            current = json.loads(urllib.parse.unquote(current))
+        if _trust_statements(current) != _trust_statements(trust_doc):
+            iam.update_assume_role_policy(RoleName=CSI_ROLE_NAME, PolicyDocument=trust)
     except ClientError as exc:
         if _code(exc) != "NoSuchEntity":
             raise
