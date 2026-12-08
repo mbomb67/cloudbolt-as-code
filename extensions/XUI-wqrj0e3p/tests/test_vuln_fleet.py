@@ -106,6 +106,9 @@ store, match, db, tools, repo, hooks, jobs, fleet = (MODS[n] for n in (
 
 
 # ---------------------------------------------------------------- fakes
+REPORT_HEADER = '{"kind":"header","distro":{"name":"x","version":"1"},"descriptor":{"db":{"status":{"built":"2026-11-23T05:00:00Z"}}}}'
+
+
 def make_server(**over):
     data = dict(
         id=7, hostname="web-01", status="ACTIVE", power_status="POWERON",
@@ -528,6 +531,7 @@ class RematchTests(Base):
         self.job = types.SimpleNamespace(id=500, set_progress=lambda *a, **k: self.progress.append(a))
         self.progress = []
         self.match_error = None
+        self.peaks = {}
 
     def known(self):
         return [
@@ -555,7 +559,10 @@ class RematchTests(Base):
         if self.match_error:
             raise self.match_error
         with open(out, "w", encoding="utf-8") as handle:
-            json.dump({"matches": []}, handle)
+            handle.write(REPORT_HEADER + "\n")
+        # basename is "<server id>-<scan id>.gz"; a test sets self.peaks[<server id>] to give that match a peak.
+        server_id = int(os.path.basename(path).split("-")[0])
+        return {"plan": {"groups": []}, "peak_kb": self.peaks.get(server_id), "seconds": 1.2, "report_bytes": 90}
 
     def summary(self, server_id):
         main_thread_only("server_summary")
@@ -811,6 +818,21 @@ class RematchTests(Base):
 
 
 # ---------------------------------------------------------------- the weekly inventory
+
+    def test_the_summary_and_outputs_carry_the_largest_match_peak(self):
+        self.listed = {1, 2, 3, 4, 7}
+        self.peaks = {2: 200 * 1024, 7: 450 * 1024, 4: 90 * 1024}
+        status, output, errors, outputs = self.run_it()
+        self.assertIn("largest match used 450 MB", output)
+        self.assertEqual(outputs["largest_match_mb"], 450)
+
+    def test_no_measured_peak_no_clause(self):
+        self.listed = {2}
+        status, output, errors, outputs = self.run_it()
+        self.assertNotIn("largest match", output)
+        self.assertNotIn("largest_match_mb", outputs)
+
+
 class InventoryTests(Base):
     def setUp(self):
         super().setUp()
@@ -2245,6 +2267,7 @@ class MatchAndParseTests(Base):
         os.makedirs(os.path.dirname(self.out), exist_ok=True)
         self.limit = 1
         self.wait = False
+        self.plan = {"groups": [{"name": "cloudbolt-fold-1", "type": "rpm", "members": [["kernel-core", "1"]]}]}
 
     @contextlib.contextmanager
     def fake_slot(self, slots, wait_s=None, on_wait=None):
@@ -2259,11 +2282,18 @@ class MatchAndParseTests(Base):
     def fake_match(self, path, out):
         self.events.append(("match",))
         with open(out, "w", encoding="utf-8") as handle:
-            json.dump({"matches": []}, handle)
+            handle.write(REPORT_HEADER + "\n")
+        return {"plan": self.plan, "peak_kb": 307200, "seconds": 4.6, "report_bytes": 90}
 
-    def parse(self, document):
+    def parse(self, path):
         self.events.append(("parse",))
-        return {"matches": [], "db_built": "b"}
+        self.parsed_path = path
+        return {"matches": [{"pkg_name": "kernel-core"}], "distro": "d", "db_built": "b"}
+
+    def unfold(self, matches, plan):
+        self.events.append(("unfold",))
+        self.unfold_args = (matches, plan)
+        return matches + [{"pkg_name": "kernel-tools"}]
 
     def run_it(self, **kwargs):
         with contextlib.ExitStack() as stack:
@@ -2271,17 +2301,49 @@ class MatchAndParseTests(Base):
                 mock.patch.object(store, "match_slot", self.fake_slot),
                 mock.patch.object(store, "get_settings", lambda: {"rematch_workers": self.limit}),
                 mock.patch.object(tools, "match", side_effect=self.fake_match),
-                mock.patch.object(jobs.vuln_match, "parse_grype", side_effect=self.parse),
+                mock.patch.object(jobs.vuln_match, "parse_report", side_effect=self.parse),
+                mock.patch.object(jobs.vuln_fold, "unfold", side_effect=self.unfold),
             ):
                 stack.enter_context(patcher)
             return jobs.match_and_parse("/lists/x.gz", self.out, **kwargs)
 
-    def test_the_slot_covers_the_match_the_load_and_the_parse_and_the_files_are_gone(self):
+    def test_the_slot_covers_the_match_the_parse_and_the_unfold_and_the_files_are_gone(self):
         self.limit = 3
         result = self.run_it()
-        self.assertEqual(result, {"matches": [], "db_built": "b"})
-        self.assertEqual(self.events, [("slot", 3), ("match",), ("parse",), ("slot released",)])
+        self.assertEqual(self.events, [("slot", 3), ("match",), ("parse",), ("unfold",), ("slot released",)])
+        self.assertEqual(self.parsed_path, self.out)
         self.assertFalse(os.path.exists(self.out))
+        self.assertEqual(result["matches"], [{"pkg_name": "kernel-core"}, {"pkg_name": "kernel-tools"}])
+        self.assertEqual((result["distro"], result["db_built"]), ("d", "b"))
+
+    def test_unfold_gets_the_plan_from_the_match_and_the_stats_are_reported(self):
+        result = self.run_it()
+        self.assertEqual(self.unfold_args, ([{"pkg_name": "kernel-core"}], self.plan))
+        self.assertEqual(result["stats"], {"peak_mb": 300, "own_mb": None, "file_mb": None, "seconds": 5, "matches": 2})
+
+    def test_a_peak_that_could_not_be_measured_is_none(self):
+        with mock.patch.object(self, "fake_match", lambda path, out: open(out, "w").close() or {"plan": {}, "peak_kb": None, "seconds": 1}):
+            result = self.run_it()
+        self.assertIsNone(result["stats"]["peak_mb"])
+
+    def test_one_info_line_reports_the_match(self):
+        lines = []
+        with mock.patch.object(jobs.logger, "info", lambda *a: lines.append(a[0] % a[1:])):
+            self.run_it()
+        self.assertEqual(lines, ["Vulnerabilities: matched 2 records in 5 s, scanner peak memory 300 MB (own not measured, file pages not measured)"])
+
+    def test_a_report_that_is_not_json_fails_the_scan(self):
+        with mock.patch.object(self, "parse", side_effect=ValueError("Line 2 of the report is not JSON.")):
+            with self.assertRaises(jobs.ScanFailed) as caught:
+                self.run_it()
+        self.assertEqual(str(caught.exception), "The scanner's report could not be read.")
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_report_without_a_header_is_no_report(self):
+        with mock.patch.object(self, "parse", side_effect=jobs.vuln_match.NoReport("none")):
+            with self.assertRaises(jobs.ScanFailed) as caught:
+                self.run_it()
+        self.assertEqual(str(caught.exception), "The scanner produced no report.")
 
     def test_the_slot_is_released_and_the_file_deleted_when_the_match_fails(self):
         def fails(path, out):
@@ -2321,7 +2383,8 @@ class MatchAndParseTests(Base):
                 mock.patch.object(store, "get_settings", broken),
                 mock.patch.object(store, "match_slot", self.fake_slot),
                 mock.patch.object(tools, "match", side_effect=self.fake_match),
-                mock.patch.object(jobs.vuln_match, "parse_grype", side_effect=self.parse),
+                mock.patch.object(jobs.vuln_match, "parse_report", side_effect=self.parse),
+                mock.patch.object(jobs.vuln_fold, "unfold", side_effect=self.unfold),
             ):
                 stack.enter_context(patcher)
             jobs.match_and_parse("/lists/x.gz", self.out)
@@ -2364,7 +2427,7 @@ class SignalMessageTests(Base):
 class JobFileTests(unittest.TestCase):
     FILES = ("vuln_job.py", "vuln_setup_job.py", "vuln_rematch_job.py", "vuln_inventory_job.py", "vuln_provision_job.py",
              "vuln_resource_job.py")
-    ORDER = ("vuln_store", "vuln_match", "vuln_db", "vuln_msrc", "vuln_tools", "vuln_repo", "vuln_hooks", "vuln_jobs", "vuln_fleet")
+    ORDER = ("vuln_store", "vuln_match", "vuln_fold", "vuln_db", "vuln_msrc", "vuln_tools", "vuln_repo", "vuln_hooks", "vuln_jobs", "vuln_fleet")
 
     def modules_of(self, filename):
         ns = {}

@@ -26,6 +26,10 @@ class _TooLarge(ValueError):
     pass
 
 
+class NoReport(ValueError):
+    """The scanner's report file has no header line: it wrote nothing."""
+
+
 class _LimitedReader:
     """File-like over a gzip stream that raises once more than MAX_SBOM_BYTES
     have been read, so a decompression bomb never fills memory."""
@@ -283,20 +287,53 @@ def merge_matches(into, other):
     into["cves"] = [{"cve": cve, "kev": merged[cve]} for cve in sorted(merged)]
 
 
+def _add_match(merged, match):
+    """Put one MATCH dict into merged (keyed by package and vulnerability), folding a duplicate into the first."""
+    key = (match["pkg_name"], match["pkg_version"], match["pkg_type"], match["path"], match["vuln_id"])
+    if key in merged:
+        merge_matches(merged[key], match)
+    else:
+        merged[key] = match
+
+
 def parse_grype(doc):
     """Grype's JSON document -> {"matches", "distro", "db_built"}."""
     doc = _dict(doc)
     merged = {}
     for raw in _list(doc.get("matches")):
         match = _one_match(_dict(raw))
-        if match is None:
-            continue
-        key = (match["pkg_name"], match["pkg_version"], match["pkg_type"], match["path"], match["vuln_id"])
-        if key in merged:
-            merge_matches(merged[key], match)
-        else:
-            merged[key] = match
+        if match is not None:
+            _add_match(merged, match)
     return {"matches": list(merged.values()), "distro": _distro(doc), "db_built": _db_built(doc)}
+
+
+def parse_report(path):
+    """The compact report the scanner writes with vuln_tools.REPORT_TEMPLATE -> the same dict parse_grype
+    returns. The file is JSON Lines: a header line (kind "header", with distro and descriptor.db) and one
+    line per match, in the shape _one_match reads. It is read one line at a time, so the report is never
+    in memory whole. Raises ValueError (with a short message) when a line is not JSON, NoReport (a
+    ValueError) when there is no header line, and OSError when the file cannot be read."""
+    merged = {}
+    header = {}
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, RecursionError):
+                raise ValueError("Line {} of the report is not JSON.".format(number))
+            record = _dict(record)
+            if record.get("kind") == "header":
+                header = record
+                continue
+            match = _one_match(record)
+            if match is not None:
+                _add_match(merged, match)
+    if not header:
+        raise NoReport("The report has no header line.")
+    return {"matches": list(merged.values()), "distro": _distro(header), "db_built": _db_built(header)}
 
 
 def vuln_rows(matches):
