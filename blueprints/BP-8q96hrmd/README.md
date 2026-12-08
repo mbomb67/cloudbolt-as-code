@@ -15,7 +15,7 @@ Documents go into a per-sandbox S3 bucket. **Add Documents** syncs the bucket in
 ## Order
 Server tier: an AWS environment, the GPU OS build, and an instance type (`g4dn.xlarge` 1x T4, `g6.xlarge` 1x L4, `g6.12xlarge` 4x L4). Blueprint parameters: Chat Model (`llama3.2:3b` default), Allowed Network (CIDR for the chat UI, default `10.0.0.0/8`), Expiration Date.
 
-Build items after the server: **Configure Sandbox Access** (bucket whose policy admits only the sandbox's IAM role; that role's instance profile with the AWS-managed SSM core policy replaces the environment's; security group for TCP 80; tags) and **Install RAG Stack** (runs over SSM, about 15 minutes; creates the owner's admin account, whose initial password is on the Sandbox tab).
+Build items after the server: **Configure Sandbox Access** (bucket whose policy admits only the sandbox's IAM role; that role's instance profile with the AWS-managed SSM core policy replaces the environment's; security group for TCP 80; tags) and **Install RAG Stack** (runs over SSM, about 5 minutes; creates the owner's admin account, whose initial password is on the Sandbox tab, and loads the chat model onto the GPU so the first question answers at once). An order takes about 10 minutes.
 
 ## Day 2
 - **Add User**: Open WebUI account (user or admin); the temporary password is in the job output.

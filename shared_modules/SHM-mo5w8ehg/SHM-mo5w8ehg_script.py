@@ -1118,6 +1118,30 @@ def pull(model):
     return 'pulled'
 
 
+def warm_models():
+    """Load the chat and embedding models into GPU memory, so the first
+    question does not wait for a cold load. A generate request with no prompt
+    only loads the model; OLLAMA_KEEP_ALIVE then keeps both models resident.
+    Already-loaded models return at once. Never fatal: a failed warm-up only
+    means the first question loads the model.
+    https://github.com/ollama/ollama/blob/main/docs/api.md#load-a-model
+    """
+    took = dict()
+    try:
+        t0 = time.time()
+        r = requests.post(OLLAMA + '/api/generate', json=dict(model=ENV['CHAT_MODEL']), timeout=900)
+        r.raise_for_status()
+        took['chat_seconds'] = round(time.time() - t0, 1)
+        t0 = time.time()
+        r = requests.post(OLLAMA + '/api/embed', json=dict(model=ENV['EMBEDDING_MODEL'], input='warm-up'),
+                          timeout=900)
+        r.raise_for_status()
+        took['embed_seconds'] = round(time.time() - t0, 1)
+    except Exception as exc:
+        took['error'] = '%s: %s' % (type(exc).__name__, str(exc)[:200])
+    return took
+
+
 # ---- Qdrant ----
 
 def chunk_count(kb_id):
@@ -1323,7 +1347,7 @@ def main():
         model = ensure_model(api, kb)
         users = [u.get('email') for u in list_users(api) if u.get('email') != ENV['ADMIN_EMAIL']]
         out(dict(ok=True, login=how, pulled=pulled, owner=owner, kb_id=kb['id'], assistant=model,
-                 users=users, models=ollama_models(),
+                 users=users, models=ollama_models(), warm=warm_models(),
                  documents=len(kb_files(api, kb['id'])), chunks=chunk_count(kb['id'])))
     if cmd == 'add-user':
         user = ensure_user(api, payload['email'], payload.get('name'), payload.get('role') or 'user',
@@ -1332,13 +1356,14 @@ def main():
         out(dict(ok=True, user=user, users=users))
     if cmd == 'ingest':
         status = ingest(api, payload)
+        status['warm'] = warm_models()
         out(dict(ok=status['state'] != 'failed', **status), 0 if status['state'] != 'failed' else 1)
     if cmd == 'ask':
         out(dict(ok=True, **ask(api, payload['question'])))
     if cmd == 'status':
         kb = find_kb(api)
         users = [u.get('email') for u in list_users(api) if u.get('email') != ENV['ADMIN_EMAIL']]
-        out(dict(ok=True, kb_id=kb and kb['id'], users=users, models=ollama_models(),
+        out(dict(ok=True, kb_id=kb and kb['id'], users=users, models=ollama_models(), warm=warm_models(),
                  documents=len(kb_files(api, kb['id'])) if kb else 0,
                  chunks=chunk_count(kb['id']) if kb else 0, last_ingest=load(STATUS, None)))
     out(dict(ok=False, error='Unknown command %s' % cmd), 2)

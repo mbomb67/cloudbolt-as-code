@@ -92,9 +92,15 @@ def run(job, resource=None, **kwargs):
     rag.record_status(resource, result, gpus, itype)
 
     owner = result.get("owner") or {}
+    warm = result.get("warm") or {}
+    if "chat_seconds" in warm:
+        warm_note = " Chat model loaded on the GPU in %ss." % warm["chat_seconds"]
+    else:
+        warm_note = " The chat model was not preloaded (%s); the first question loads it." % (
+            warm.get("error") or "no result")
     return "SUCCESS", (
-        "Sandbox ready at %s. GPUs: %s. Models: %s. Sign in as %s (%s); the initial password is on the "
+        "Sandbox ready at %s. GPUs: %s. Models: %s.%s Sign in as %s (%s); the initial password is on the "
         "resource's Sandbox tab."
-        % (chat_url, rag.gpu_summary(gpus), ", ".join(result.get("models") or []), email,
+        % (chat_url, rag.gpu_summary(gpus), ", ".join(result.get("models") or []), warm_note, email,
            "new account" if owner.get("created") else "existing account")
     ), ""
