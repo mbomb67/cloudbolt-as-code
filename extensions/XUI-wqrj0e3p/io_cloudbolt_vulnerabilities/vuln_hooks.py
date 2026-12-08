@@ -109,7 +109,7 @@ RESTART_DESCRIPTION = "Restart the server when an update needs it."
 
 RESOURCE_PATCH_NAME = "Vulnerability Install Updates on All Servers"
 RESOURCE_PATCH_DESCRIPTION = (
-    "Installs the available updates, one server at a time, on the Linux and Windows servers of one resource, for "
+    "Installs the available updates, several servers at a time, on the Linux and Windows servers of one resource, for "
     "the Vulnerabilities UI extension. Created by the extension when the setting Offer Install updates is turned "
     "on; its code is the extension's vuln_resource_patch_job.py, so do not edit or delete it here."
 )
@@ -125,8 +125,8 @@ RESOURCE_CONDITION_FILE = "vuln_resource_patch_condition.py"
 
 RESOURCE_ACTION_LABEL = "Install Updates on All Servers"
 RESOURCE_DIALOG_MESSAGE = (
-    "Installs all available updates on the servers of this resource, one server at a time. The run stops at the "
-    "first server that fails. Servers may restart."
+    "Installs all available updates on the servers of this resource, several at a time. A server that fails does "
+    "not stop the others. Servers may restart."
 )
 RESOURCE_SUBMIT_LABEL = "Install updates"
 

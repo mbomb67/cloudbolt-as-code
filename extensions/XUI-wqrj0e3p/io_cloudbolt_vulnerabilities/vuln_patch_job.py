@@ -19,6 +19,7 @@ RESTART_TOKEN = """{{ restart_if_needed }}"""
 MODULES = (
     "xui.io_cloudbolt_vulnerabilities.vuln_store",
     "xui.io_cloudbolt_vulnerabilities.vuln_match",
+    "xui.io_cloudbolt_vulnerabilities.vuln_fold",
     "xui.io_cloudbolt_vulnerabilities.vuln_db",
     "xui.io_cloudbolt_vulnerabilities.vuln_msrc",
     "xui.io_cloudbolt_vulnerabilities.vuln_tools",

@@ -31,7 +31,7 @@ def run(job, resource=None, **kwargs):
     except tiers.TierError as error:
         return "FAILURE", "", str(error)
 
-    script = tiers.ENABLE_PACKAGE_REPOS
+    script = tiers.enable_package_repos()
     if PHP_STREAM:
         # https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/9/html/managing_software_with_the_dnf_tool/assembly_managing-versions-of-application-stream-content_managing-software-with-the-dnf-tool
         script += f"sudo dnf -y module reset php\nsudo dnf -y module enable php:{PHP_STREAM}\n"

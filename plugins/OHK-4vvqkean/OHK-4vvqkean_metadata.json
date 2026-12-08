@@ -1,0 +1,20 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-wkubiao7"
+        ]
+    },
+    "description": "Unregisters each running VM of a 3-tier web app from Red Hat before CloudBolt deletes it, so it does not stay in the Red Hat inventory.",
+    "id": "OHK-4vvqkean",
+    "max_retries": 0,
+    "name": "Unregister VMs from Red Hat",
+    "resource_technologies": [
+        "OpenShift Virtualization"
+    ],
+    "script_filename": "OHK-4vvqkean_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
