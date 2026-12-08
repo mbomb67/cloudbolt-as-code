@@ -313,6 +313,27 @@ class UnfoldTests(unittest.TestCase):
         self.assertEqual(merged["fix_version"], "9")
         self.assertEqual(merged["cves"], [{"cve": "CVE-1", "kev": True}])
 
+    def test_the_stronger_fix_state_wins_like_grypes_own_merge(self):
+        # Seen live on Ubuntu: bind9-libs's own record said not-fixed, its source bind9's said fixed; Grype's merge
+        # of the two (mergeFixState) reports fixed, so the unfolded match must too, in either order.
+        for order in ((0, 1), (1, 0)):
+            own = match("kernel-core", "5.14.0-427.el9", "CVE-1", fix="9")
+            own["fix_state"] = "not-fixed"
+            fake = match("cloudbolt-fold-1", "5.14.0-427.el9", "CVE-1", fix="9")
+            fake["fix_state"] = "fixed"
+            pair = [own, fake]
+            out = vuln_fold.unfold([pair[order[0]], pair[order[1]]], self.PLAN)
+            self.assertEqual({m["pkg_name"]: m["fix_state"] for m in out}, {"kernel-core": "fixed", "kernel-tools": "fixed"})
+        own = match("kernel-core", "5.14.0-427.el9", "CVE-1")
+        own["fix_state"] = "wont-fix"
+        fake = match("cloudbolt-fold-1", "5.14.0-427.el9", "CVE-1")  # unknown
+        self.assertEqual(vuln_fold.unfold([own, fake], self.PLAN)[0]["fix_state"], "wont-fix")
+        own = match("kernel-core", "5.14.0-427.el9", "CVE-1")
+        own["fix_state"] = "fixed"
+        fake = match("cloudbolt-fold-1", "5.14.0-427.el9", "CVE-1")
+        fake["fix_state"] = "not-fixed"
+        self.assertEqual(vuln_fold.unfold([own, fake], self.PLAN)[0]["fix_state"], "fixed")
+
     def test_own_match_with_higher_severity_is_kept(self):
         own = match("kernel-core", "5.14.0-427.el9", "CVE-1", severity="Critical")
         fake = match("cloudbolt-fold-1", "5.14.0-427.el9", "CVE-1", severity="Low")

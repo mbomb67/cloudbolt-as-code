@@ -247,11 +247,26 @@ def unfold(matches, plan):
             clone["pkg_name"], clone["pkg_version"] = name, version
             key = _key(clone)
             if key in index:
-                vuln_match.merge_matches(index[key], clone)
+                existing = index[key]
+                state = _stronger_fix_state(existing.get("fix_state"), clone.get("fix_state"))
+                vuln_match.merge_matches(existing, clone)
+                existing["fix_state"] = state
             else:
                 index[key] = clone
                 result.append(clone)
     return result
+
+
+# Without folding, the direct and the upstream match of one package for one vulnerability are one Grype match, and
+# Grype merges their fix states by this precedence, whichever record is the base (mergeFixState and
+# fixStatePrecedence, grype/match/match.go 144 and 158-172 in v0.122.1). Fix versions and related CVEs are unioned
+# there too, which vuln_match.merge_matches already does (highest fix version, CVE union).
+_FIX_PRECEDENCE = {"": 0, "unknown": 1, "wont-fix": 2, "not-fixed": 3, "fixed": 4}
+
+
+def _stronger_fix_state(first, second):
+    first, second = first or "", second or ""
+    return first if _FIX_PRECEDENCE.get(first, 0) >= _FIX_PRECEDENCE.get(second, 0) else second
 
 
 def _key(match):
