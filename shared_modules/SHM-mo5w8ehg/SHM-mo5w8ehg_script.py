@@ -792,8 +792,12 @@ services:
     environment:
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_KEEP_ALIVE: 24h
-      # Kernels the CUDA runner compiles on first use (about a minute on a
-      # T4) are cached on the volume, so a recreated container reuses them.
+      # Ollama picks its CUDA 13 build by default, which has no prebuilt
+      # kernels for the T4 and compiles them on first use: the first prompt
+      # took about 60 s and each new input size up to 13 s more. The CUDA 12
+      # build ships T4 and L4 kernels; cold loads take about 2 s.
+      OLLAMA_LLM_LIBRARY: cuda_v12
+      # Any kernel that still compiles on first use is cached on the volume.
       CUDA_CACHE_PATH: /root/.ollama/cuda-cache
     volumes:
       - ollama:/root/.ollama
@@ -1130,14 +1134,12 @@ WARM_INPUTS = ('What is in the documents?', (WARM_SENTENCE * 3).strip(), (WARM_S
 
 def warm_models():
     """Load the chat and embedding models into GPU memory and run real inputs
-    through each, so the first question pays neither the model load (about
-    50 s for a cold 3B model) nor the first-use CUDA kernel compiles. On a T4
-    the first 288-token prompt ran at 4.7 tokens/s and the next at 2,800, and
-    after a long-text warm-up the first 9-token query embedding still took
-    12.7 s: kernels compile per batch size, so short, medium and long inputs
-    are all run. num_predict 2 adds decode steps. OLLAMA_KEEP_ALIVE keeps both
-    models resident, and CUDA_CACHE_PATH keeps the compiled kernels on the
-    Ollama volume. Already-warm models return in about a second. Never fatal:
+    through each, so the first question does not wait for a model load. With
+    the CUDA 12 build (OLLAMA_LLM_LIBRARY) a cold load takes about 2 s; on a
+    GPU whose kernels still compile on first use, kernels differ by batch
+    size, so short, medium and long inputs are all run (CUDA_CACHE_PATH keeps
+    the results). num_predict 2 adds decode steps. OLLAMA_KEEP_ALIVE keeps
+    both models resident. Already-warm models return at once. Never fatal:
     a failed warm-up only means the first question waits.
     https://github.com/ollama/ollama/blob/main/docs/api.md#generate-a-completion
     https://github.com/ollama/ollama/blob/main/docs/api.md#generate-embeddings
