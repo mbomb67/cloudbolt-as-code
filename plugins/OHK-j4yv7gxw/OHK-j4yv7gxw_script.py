@@ -94,7 +94,7 @@ def run(job, resource=None, **kwargs):
     owner = result.get("owner") or {}
     warm = result.get("warm") or {}
     if "chat_seconds" in warm:
-        warm_note = " Chat model loaded on the GPU in %ss." % warm["chat_seconds"]
+        warm_note = " Chat model loaded and warmed up on the GPU in %ss." % warm["chat_seconds"]
     else:
         warm_note = " The chat model was not preloaded (%s); the first question loads it." % (
             warm.get("error") or "no result")

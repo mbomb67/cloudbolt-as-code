@@ -792,6 +792,9 @@ services:
     environment:
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_KEEP_ALIVE: 24h
+      # Kernels the CUDA runner compiles on first use (about a minute on a
+      # T4) are cached on the volume, so a recreated container reuses them.
+      CUDA_CACHE_PATH: /root/.ollama/cuda-cache
     volumes:
       - ollama:/root/.ollama
     ports:
@@ -1118,22 +1121,31 @@ def pull(model):
     return 'pulled'
 
 
+WARM_TEXT = ('A sandbox answers questions from uploaded documents and cites the passages it used. ' * 25).strip()
+
+
 def warm_models():
-    """Load the chat and embedding models into GPU memory, so the first
-    question does not wait for a cold load. A generate request with no prompt
-    only loads the model; OLLAMA_KEEP_ALIVE then keeps both models resident.
-    Already-loaded models return at once. Never fatal: a failed warm-up only
-    means the first question loads the model.
-    https://github.com/ollama/ollama/blob/main/docs/api.md#load-a-model
+    """Load the chat and embedding models into GPU memory and run one real
+    prompt through each, so the first question pays neither the model load
+    (about 50 s for a cold 3B model) nor the first-use CUDA kernel compile
+    (about 60 s on a T4: the first 288-token prompt ran at 4.7 tokens/s, the
+    next at 2,800). A ~300-token prompt exercises the batched prompt kernels;
+    num_predict 2 adds a couple of decode steps. OLLAMA_KEEP_ALIVE keeps both
+    models resident, and CUDA_CACHE_PATH keeps the compiled kernels on the
+    Ollama volume. Already-warm models return in about a second. Never fatal:
+    a failed warm-up only means the first question waits.
+    https://github.com/ollama/ollama/blob/main/docs/api.md#generate-a-completion
+    https://github.com/ollama/ollama/blob/main/docs/api.md#generate-embeddings
     """
     took = dict()
     try:
         t0 = time.time()
-        r = requests.post(OLLAMA + '/api/generate', json=dict(model=ENV['CHAT_MODEL']), timeout=900)
+        r = requests.post(OLLAMA + '/api/generate', json=dict(
+            model=ENV['CHAT_MODEL'], prompt=WARM_TEXT, stream=False, options=dict(num_predict=2)), timeout=900)
         r.raise_for_status()
         took['chat_seconds'] = round(time.time() - t0, 1)
         t0 = time.time()
-        r = requests.post(OLLAMA + '/api/embed', json=dict(model=ENV['EMBEDDING_MODEL'], input='warm-up'),
+        r = requests.post(OLLAMA + '/api/embed', json=dict(model=ENV['EMBEDDING_MODEL'], input=WARM_TEXT),
                           timeout=900)
         r.raise_for_status()
         took['embed_seconds'] = round(time.time() - t0, 1)
