@@ -840,6 +840,9 @@ services:
       RAG_EMBEDDING_ENGINE: ollama
       RAG_EMBEDDING_MODEL: ${EMBEDDING_MODEL}
       RAG_OLLAMA_BASE_URL: http://ollama:11434
+      # Search with the user's own words: the small chat model sometimes
+      # rewrites a question into an empty query, which retrieves nothing.
+      ENABLE_RETRIEVAL_QUERY_GENERATION: "false"
       OFFLINE_MODE: "true"
       HF_HUB_OFFLINE: "1"
       ANONYMIZED_TELEMETRY: "false"
@@ -1053,7 +1056,25 @@ def kb_files(api, kb_id):
         return items(api.call('GET', '/api/v1/knowledge/%s' % kb_id), 'files')
 
 
+def ensure_retrieval_settings(api):
+    """Turn off retrieval query generation. With it on, Open WebUI asks the
+    chat model to rewrite each question into search queries; the 3B model
+    sometimes returns an empty query, and Open WebUI then searches nothing
+    (it falls back to the user's message only when no query comes back).
+    The compose environment sets this for new sandboxes; the stored setting
+    wins after first start, so existing sandboxes get it here.
+    https://docs.openwebui.com/getting-started/env-configuration/ (ENABLE_RETRIEVAL_QUERY_GENERATION)
+    """
+    cfg = api.call('GET', '/api/v1/tasks/config')
+    if cfg.get('ENABLE_RETRIEVAL_QUERY_GENERATION') is False:
+        return 'unchanged'
+    cfg['ENABLE_RETRIEVAL_QUERY_GENERATION'] = False
+    api.call('POST', '/api/v1/tasks/config/update', json=cfg)
+    return 'updated'
+
+
 def ensure_model(api, kb):
+    ensure_retrieval_settings(api)
     knowledge = [dict(id=kb['id'], name=kb.get('name'), description=kb.get('description', ''),
                       type='collection')]
     body = dict(
