@@ -223,12 +223,14 @@ def upload(request, resource_id):
     if not bucket:
         return _error("The sandbox has no document bucket recorded yet.", 409)
 
+    # Failures below are logged with their details; the browser gets a fixed
+    # message so exception text (AWS errors, paths) never reaches the page.
     keys = []
     try:
         rag = _rag()
-    except Exception as exc:
+    except Exception:
         logger.exception("The rag_sandbox shared module did not import")
-        return _error("The AI RAG Sandbox shared module is not installed: %s" % exc, 500)
+        return _error("The AI RAG Sandbox shared module is not installed. Details are in the CloudBolt log.", 500)
     try:
         s3 = rag.Sandbox(resource).client("s3")
         for f in files:
@@ -236,19 +238,18 @@ def upload(request, resource_id):
             f.seek(0)
             s3.upload_fileobj(f, bucket, key)
             keys.append(key)
-    except rag.SandboxError as exc:
-        return _error(str(exc), 409)
-    except Exception as exc:
+    except Exception:
         logger.exception("Upload to bucket %s failed for resource %s", bucket, resource.id)
-        return _error("Upload failed: %s" % exc, 502)
+        return _error("Upload to the sandbox's bucket failed. Details are in the CloudBolt log.", 502)
 
     try:
         started = action.run_hook_as_job(
             owner=profile, resources=[resource], context={"rag_document_urls": ""}
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Could not start Add Documents for resource %s", resource.id)
-        return _error("Files uploaded, but Add Documents did not start: %s" % exc, 502)
+        return _error("Files uploaded, but Add Documents did not start. Run it from the Actions menu; "
+                      "details are in the CloudBolt log.", 502)
 
     jobs = [j for j in (started if isinstance(started, (list, tuple)) else []) if getattr(j, "id", None)]
     if not jobs:
