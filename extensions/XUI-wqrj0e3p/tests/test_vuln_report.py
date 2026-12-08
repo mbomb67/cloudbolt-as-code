@@ -6,12 +6,14 @@ those of test_vuln_fleet.py.
     python -B -m unittest discover -s extensions/XUI-wqrj0e3p/tests -p "test_*.py"
 """
 import contextlib
+import functools
 import gzip
 import json
 import os
 import re
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -158,7 +160,9 @@ class MatchTests(Base):
         self.exit = None
         self.run_error = None
 
-    def fake_run(self, argv, env, timeout, what, stdout=None):
+    def fake_run(self, argv, env, timeout, what, stdout=None, memory=None):
+        if memory is not None:
+            memory.update({"anon_kb": 102400, "file_kb": 307200})
         template = argv[argv.index("--template") + 1]
         plain = argv[1][len("sbom:"):]
         with open(template, encoding="utf-8") as handle:
@@ -214,6 +218,7 @@ class MatchTests(Base):
         self.assertFalse(os.path.exists(report))
         self.assertEqual(stats["plan"], {"groups": []})
         self.assertEqual((stats["peak_kb"], stats["report_bytes"]), (204800, os.path.getsize(self.out)))
+        self.assertEqual((stats["anon_kb"], stats["file_kb"]), (102400, 307200))
         self.assertIsInstance(stats["seconds"], float)
 
     def test_the_folded_list_is_what_the_scanner_reads_and_the_plan_comes_back(self):
@@ -338,6 +343,35 @@ class MeasuredRunTests(Base):
         self.assertIs(kwargs["stdout"], tools.subprocess.DEVNULL)
         self.assertNotIn("user", kwargs)
 
+    def test_the_run_is_sampled_for_its_own_memory_and_its_file_pages(self):
+        samples = iter([(1000, 50), (3000, 2000), (2000, 4000)])
+        memory = {}
+
+        def wait4(pid, options):
+            time.sleep(0.25)
+            return pid, 0, self.rusage
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(store, "WORK_DIR", WORK))
+            stack.enter_context(mock.patch.object(tools, "_is_root", return_value=False))
+            stack.enter_context(mock.patch.object(tools.subprocess, "Popen", return_value=FakeProc(0)))
+            stack.enter_context(mock.patch.object(os, "wait4", wait4, create=True))
+            stack.enter_context(mock.patch.object(os, "waitstatus_to_exitcode", lambda status: status))
+            stack.enter_context(mock.patch.object(tools, "_status_kb", lambda pid: next(samples, None)))
+            stack.enter_context(mock.patch.object(tools, "_sample_memory", functools.partial(
+                tools._sample_memory, interval=0.05)))
+            peak = tools._run_measured(["grype"], {}, 60, tools.MATCH_WHAT, memory=memory)
+        self.assertEqual(peak, 123456)
+        self.assertEqual(memory, {"anon_kb": 3000, "file_kb": 4000})
+
+    def test_status_fields_are_read_from_proc(self):
+        path = os.path.join(WORK, "status")
+        write(path, "Name:\tgrype\nVmRSS:\t  9000 kB\nRssAnon:\t  7000 kB\nRssFile:\t  1900 kB\nRssShmem:\t 0 kB\n")
+        with mock.patch.object(tools, "PROC_STATUS", path):  # no braces in the path, so format(pid) leaves it as it is
+            self.assertEqual(tools._status_kb(1), (7000, 1900))
+        with mock.patch.object(tools, "PROC_STATUS", os.path.join(WORK, "missing-{}")):
+            self.assertIsNone(tools._status_kb(1))
+
     def test_a_peak_of_zero_is_none(self):
         self.rusage = types.SimpleNamespace(ru_maxrss=0)
         self.assertIsNone(self.run_it(FakeProc(0)))
@@ -427,6 +461,14 @@ class ScanJobStatsTests(Base):
         self.assertTrue(message.endswith(" The match took 38 s and up to 412 MB of memory."), message)
         self.assertEqual((outputs["match_peak_mb"], outputs["match_seconds"]), (412, 38))
         self.assertIs(outputs["unchanged"], True)
+
+    def test_the_message_separates_the_scanners_own_memory_from_the_database_pages(self):
+        _, message, _, outputs = self.run_scan(
+            {"peak_mb": 3573, "own_mb": 900, "file_mb": 2800, "seconds": 108, "matches": 1}, {"unchanged": True})
+        self.assertTrue(message.endswith(
+            " The match took 108 s and up to 900 MB of its own memory (3573 MB counting the database pages it read)."),
+            message)
+        self.assertEqual((outputs["match_own_mb"], outputs["match_file_mb"]), (900, 2800))
 
     def test_the_memory_clause_is_left_out_when_the_peak_is_unknown(self):
         _, message, _, outputs = self.run_scan({"peak_mb": None, "seconds": 9, "matches": 1}, {"unchanged": False})

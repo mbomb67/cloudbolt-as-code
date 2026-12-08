@@ -2319,7 +2319,7 @@ class MatchAndParseTests(Base):
     def test_unfold_gets_the_plan_from_the_match_and_the_stats_are_reported(self):
         result = self.run_it()
         self.assertEqual(self.unfold_args, ([{"pkg_name": "kernel-core"}], self.plan))
-        self.assertEqual(result["stats"], {"peak_mb": 300, "seconds": 5, "matches": 2})
+        self.assertEqual(result["stats"], {"peak_mb": 300, "own_mb": None, "file_mb": None, "seconds": 5, "matches": 2})
 
     def test_a_peak_that_could_not_be_measured_is_none(self):
         with mock.patch.object(self, "fake_match", lambda path, out: open(out, "w").close() or {"plan": {}, "peak_kb": None, "seconds": 1}):
@@ -2330,7 +2330,7 @@ class MatchAndParseTests(Base):
         lines = []
         with mock.patch.object(jobs.logger, "info", lambda *a: lines.append(a[0] % a[1:])):
             self.run_it()
-        self.assertEqual(lines, ["Vulnerabilities: matched 2 records in 5 s, scanner peak memory 300 MB"])
+        self.assertEqual(lines, ["Vulnerabilities: matched 2 records in 5 s, scanner peak memory 300 MB (own not measured, file pages not measured)"])
 
     def test_a_report_that_is_not_json_fails_the_scan(self):
         with mock.patch.object(self, "parse", side_effect=ValueError("Line 2 of the report is not JSON.")):

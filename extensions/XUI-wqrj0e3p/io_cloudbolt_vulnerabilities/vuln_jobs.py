@@ -1077,22 +1077,34 @@ def match_and_parse(sbom_path, out_json, progress=None):
                 raise ScanFailed("The scanner's report could not be read.")
             ran = ran if isinstance(ran, dict) else {}
             parsed["matches"] = vuln_fold.unfold(parsed["matches"], ran.get("plan") or {"groups": []})
-            peak_kb = ran.get("peak_kb")
+            # peak_mb: the scanner's whole resident peak (wait4), which counts the database file pages it has
+            # mapped; own_mb: the largest memory it allocated itself (RssAnon); file_mb: the largest file pages.
             stats = {
-                "peak_mb": int(round(peak_kb / 1024.0)) if isinstance(peak_kb, (int, float)) and peak_kb > 0 else None,
+                "peak_mb": _mb(ran.get("peak_kb")),
+                "own_mb": _mb(ran.get("anon_kb")),
+                "file_mb": _mb(ran.get("file_kb")),
                 "seconds": int(round(ran.get("seconds") or 0)),
                 "matches": len(parsed["matches"]),
             }
             parsed["stats"] = stats
-            logger.info("Vulnerabilities: matched %s records in %s s, scanner peak memory %s",
-                        stats["matches"], stats["seconds"],
-                        "{} MB".format(stats["peak_mb"]) if stats["peak_mb"] is not None else "not measured")
+            logger.info("Vulnerabilities: matched %s records in %s s, scanner peak memory %s (own %s, file pages %s)",
+                        stats["matches"], stats["seconds"], _mb_text(stats["peak_mb"]), _mb_text(stats["own_mb"]),
+                        _mb_text(stats["file_mb"]))
             return parsed
         finally:
             try:
                 os.unlink(out_json)
             except OSError:
                 pass
+
+
+def _mb(kb):
+    """Whole megabytes from kilobytes, or None when kb is not a positive number."""
+    return int(round(kb / 1024.0)) if isinstance(kb, (int, float)) and not isinstance(kb, bool) and kb > 0 else None
+
+
+def _mb_text(mb):
+    return "{} MB".format(mb) if mb is not None else "not measured"
 
 
 def _say(progress, message):
@@ -1384,11 +1396,18 @@ def _run(job, server, scan_id, cfg, upload_url, targets_tools, token, pull, star
     add_server_event("MODIFICATION", server, "Vulnerability scan finished: " + message, job=job)
     stats = parsed_grype.get("stats") or {}
     if stats.get("seconds") is not None:
-        message += " The match took {} s{}.".format(
-            stats["seconds"],
-            " and up to {} MB of memory".format(stats["peak_mb"]) if stats.get("peak_mb") is not None else "")
+        if stats.get("own_mb") is not None and stats.get("peak_mb") is not None:
+            # The whole peak counts the database file pages the scanner reads, which the system can drop again.
+            memory = " and up to {} MB of its own memory ({} MB counting the database pages it read)".format(
+                stats["own_mb"], stats["peak_mb"])
+        elif stats.get("peak_mb") is not None:
+            memory = " and up to {} MB of memory".format(stats["peak_mb"])
+        else:
+            memory = ""
+        message += " The match took {} s{}.".format(stats["seconds"], memory)
     outputs = {"scan_id": scan_id, "status": "completed", "packages": facts["packages"], "findings": findings,
-               "match_peak_mb": stats.get("peak_mb"), "match_seconds": stats.get("seconds")}
+               "match_peak_mb": stats.get("peak_mb"), "match_own_mb": stats.get("own_mb"),
+               "match_file_mb": stats.get("file_mb"), "match_seconds": stats.get("seconds")}
     if isinstance(row, dict):
         # True when the new matches are identical to the stored ones (vuln_db.replace_server).
         outputs["unchanged"] = bool(row.get("unchanged"))

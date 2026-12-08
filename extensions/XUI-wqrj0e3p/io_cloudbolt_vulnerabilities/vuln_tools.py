@@ -448,15 +448,49 @@ def _service_identity():
     return {}
 
 
-def _run_measured(argv, env, timeout, what, stdout=None):
+PROC_STATUS = "/proc/{}/status"
+
+
+def _status_kb(pid):
+    """(RssAnon, RssFile) in kilobytes from /proc/<pid>/status, or None when it cannot be read (not Linux, or
+    the process is gone). RssAnon is memory the process allocated itself; RssFile is file pages it has mapped,
+    such as a database file, which the kernel can drop and re-read. See proc(5), /proc/pid/status."""
+    try:
+        with open(PROC_STATUS.format(pid), encoding="ascii", errors="replace") as handle:
+            fields = {}
+            for line in handle:
+                name, _, rest = line.partition(":")
+                if name in ("RssAnon", "RssFile"):
+                    fields[name] = int(rest.split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    if "RssAnon" not in fields:
+        return None
+    return fields["RssAnon"], fields.get("RssFile", 0)
+
+
+def _sample_memory(pid, done, memory, interval=0.5):
+    """Until done is set, keep the largest RssAnon and RssFile of pid in memory["anon_kb"] / memory["file_kb"]."""
+    while not done.is_set():
+        sample = _status_kb(pid)
+        if sample is not None:
+            memory["anon_kb"] = max(memory.get("anon_kb") or 0, sample[0])
+            memory["file_kb"] = max(memory.get("file_kb") or 0, sample[1])
+        done.wait(interval)
+
+
+def _run_measured(argv, env, timeout, what, stdout=None, memory=None):
     """_run for the match, and returns the child's peak memory: the maximum resident set size os.wait4 reports
     (ru_maxrss, kilobytes on Linux; https://docs.python.org/3/library/os.html#os.wait4), or None when it
-    could not be read. Same identity, signal and timeout handling as _run. stderr goes to a work file, not a
-    pipe, so a chatty scanner cannot block on a full pipe. Raises ToolError."""
+    could not be read. That peak counts file pages the scanner has mapped too, so when memory is a dict the
+    run is also sampled twice a second and memory gets "anon_kb" (the largest RssAnon seen: the scanner's own
+    memory) and "file_kb" (the largest RssFile seen). Same identity, signal and timeout handling as _run.
+    stderr goes to a work file, not a pipe, so a chatty scanner cannot block on a full pipe. Raises ToolError."""
     identity = _service_identity()
     err_fd, err_path = tempfile.mkstemp(dir=store.WORK_DIR, prefix="grype-", suffix=".err")
     timed_out = []
     holder = []
+    sampled = threading.Event()
 
     def stop():
         timed_out.append(True)
@@ -480,17 +514,26 @@ def _run_measured(argv, env, timeout, what, stdout=None):
             holder.append(proc)
             timer = threading.Timer(timeout, stop)
             timer.start()
+            sampler = None
+            if memory is not None:
+                sampler = threading.Thread(target=_sample_memory, args=(proc.pid, sampled, memory), daemon=True)
+                sampler.start()
             peak_kb = None
             try:
                 try:
                     _, status, usage = os.wait4(proc.pid, 0)
+                    sampled.set()  # first, so no sample is taken of a pid that is free again
                     peak_kb = int(usage.ru_maxrss) or None
                     # Popen must not wait for the process again: it is already reaped.
                     proc.returncode = os.waitstatus_to_exitcode(status)
                 except ChildProcessError:
+                    sampled.set()
                     proc.wait()  # reaped elsewhere; the exit status is whatever Popen can still tell
             finally:
+                sampled.set()
                 timer.cancel()
+                if sampler is not None:
+                    sampler.join(2)
         if timed_out and proc.returncode == -9:
             raise ToolError("{} took longer than {} minutes and was stopped.".format(what, max(timeout // 60, 1)),
                             "timeout after {}s: {}".format(timeout, " ".join(argv[:3])))
@@ -907,16 +950,17 @@ def match(sbom_gz_path, out_json_path):
             #   internal/format/writer.go (a file output streams, stdout buffers the report twice),
             #   grype/presenter/json/presenter.go (the JSON presenter marshals the whole document first).
             # https://github.com/anchore/grype/tree/v0.122.1
+            memory = {}
             peak_kb = _run_measured(
                 [grype_path(), "sbom:" + plain, "-o", "template", "--template", template, "--file", out_temp, "-q"],
-                _grype_env(True), MATCH_TIMEOUT, MATCH_WHAT, stdout=subprocess.DEVNULL)
+                _grype_env(True), MATCH_TIMEOUT, MATCH_WHAT, stdout=subprocess.DEVNULL, memory=memory)
         report_bytes = os.path.getsize(out_temp)
         if report_bytes == 0:
             raise ToolError("The scanner produced no report.")
         store.own(out_temp)
         os.replace(out_temp, out_json_path)
-        return {"plan": plan, "peak_kb": peak_kb, "seconds": round(time.monotonic() - started, 1),
-                "report_bytes": report_bytes}
+        return {"plan": plan, "peak_kb": peak_kb, "anon_kb": memory.get("anon_kb"), "file_kb": memory.get("file_kb"),
+                "seconds": round(time.monotonic() - started, 1), "report_bytes": report_bytes}
     finally:
         for path in (plain, out_temp, template):
             try:
