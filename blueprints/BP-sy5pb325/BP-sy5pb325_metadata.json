@@ -641,6 +641,23 @@
     "show_recipient_field_on_order_form": false,
     "teardown_items": [
         {
+            "action_name": "Unregister VMs from Red Hat",
+            "continue_on_failure": true,
+            "dependencies": {
+                "hook": "plugins/OHK-4vvqkean"
+            },
+            "deploy_seq": -2,
+            "description": "Unregisters each running VM from Red Hat before CloudBolt deletes it, so it does not stay in the Red Hat inventory.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-3q5dy8vm",
+            "name": "Unregister VMs from Red Hat",
+            "rate": null,
+            "run_on_scale_up": false,
+            "show_on_order_form": false,
+            "tier_type": "teardown_plugin"
+        },
+        {
             "action_name": "Teardown 3-Tier Web App Networking",
             "continue_on_failure": false,
             "dependencies": {

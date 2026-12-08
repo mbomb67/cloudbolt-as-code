@@ -557,6 +557,7 @@
     "readme": "blueprints/BP-sy5pb325/README.md",
     "uses": [
       "plugins/OHK-0q5dbdq6",
+      "plugins/OHK-4vvqkean",
       "plugins/OHK-92i4lt1y",
       "plugins/OHK-ca90z6g2",
       "plugins/OHK-d9ujne9z",
@@ -2396,6 +2397,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-rwaszep5"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-4vvqkean",
+    "type": "plugins",
+    "name": "Unregister VMs from Red Hat",
+    "description": "Unregisters each running VM of a 3-tier web app from Red Hat before CloudBolt deletes it, so it does not stay in the Red Hat inventory.",
+    "path": "plugins/OHK-4vvqkean",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-wkubiao7"
+    ],
+    "used_by": [
+      "blueprints/BP-sy5pb325"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -7256,6 +7272,7 @@
       "plugins/OHK-eba8nsot",
       "plugins/OHK-yf2kpzkx",
       "plugins/OHK-yqrralqk",
+      "plugins/OHK-4vvqkean",
       "plugins/OHK-jru4jomd",
       "shared_modules/SHM-eanos2e0"
     ]
