@@ -15,6 +15,7 @@
         "vuln_store.py",
         "vuln_db.py",
         "vuln_match.py",
+        "vuln_fold.py",
         "vuln_tools.py",
         "vuln_repo.py",
         "vuln_hooks.py",

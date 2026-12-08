@@ -736,6 +736,7 @@ def _rematch(job):
     items = [item for item in items if item["kind"] != "windows"]
     total = len(items) + len(windows_items)
     rematched = unchanged = failed = done = 0
+    largest_mb = None   # the biggest peak memory any one match used (vuln_jobs.match_and_parse stats)
     stopped = out_of_time = False
     left = 0
     started_at = _clock()
@@ -797,6 +798,9 @@ def _rematch(job):
                                 counts["changed"] += 1
                                 continue
                             raise
+                        peak = (parsed.get("stats") or {}).get("peak_mb") if isinstance(parsed, dict) else None
+                        if isinstance(peak, int) and (largest_mb is None or peak > largest_mb):
+                            largest_mb = peak
                         outcome = _save_rematch(item, parsed, built, counts)
                     except Exception as exc:
                         failed += 1
@@ -836,6 +840,8 @@ def _rematch(job):
         parts.append("skipped {}".format(_words(skipped)))
     if failed:
         parts.append("{} failed".format(failed))
+    if largest_mb is not None:
+        parts.append("largest match used {} MB".format(largest_mb))
     if forgotten:
         parts.append("removed what was stored for {}".format(_plural(forgotten, "deleted server")))
     if stopped:
@@ -850,6 +856,8 @@ def _rematch(job):
                "skipped": skipped, "db_built": built}
     if "windows" in builts:
         outputs["windows_built"] = builts["windows"]
+    if largest_mb is not None:
+        outputs["largest_match_mb"] = largest_mb
     if total and rematched == 0 and failed and not stopped:
         return "FAILURE", message, "No server could be re-matched.", outputs
     outputs["left"] = left

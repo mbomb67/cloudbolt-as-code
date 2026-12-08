@@ -1,0 +1,83 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Email address the person signs in to the sandbox with.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-kyq296l4",
+            "label": "Email",
+            "name": "rag_user_email",
+            "placeholder": "jane.doe@example.com",
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Display name in the chat UI; defaults to the part of the email before the @.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-03dw3obu",
+            "label": "Name",
+            "name": "rag_user_name",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "user can chat with the sandbox's documents; admin can also manage models, documents and users.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [
+                "user",
+                "admin"
+            ],
+            "hide_if_default_value": false,
+            "id": "CF-fj3dp1cu",
+            "label": "Role",
+            "name": "rag_user_role",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "rag_user_email",
+        "rag_user_name",
+        "rag_user_role"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Creates an Open WebUI account on the sandbox for a named person and returns a temporary password.",
+    "id": "OHK-qxwh02ue",
+    "max_retries": 0,
+    "name": "Add AI RAG Sandbox User",
+    "resource_technologies": [],
+    "script_filename": "OHK-qxwh02ue_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

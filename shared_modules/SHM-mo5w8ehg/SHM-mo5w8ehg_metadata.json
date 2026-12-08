@@ -1,0 +1,12 @@
+{
+    "description": "Cloud-agnostic RAG stack installer and control script (Ollama, Qdrant, Open WebUI) plus the AWS bucket, IAM, security group, GPU resize and verified-teardown helpers for the AI RAG Sandbox.",
+    "id": "SHM-mo5w8ehg",
+    "label": "AI RAG Sandbox",
+    "max_retries": 0,
+    "module_name": "rag_sandbox",
+    "name": "rag_sandbox",
+    "resource_technologies": [],
+    "script_filename": "SHM-mo5w8ehg_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

@@ -1,0 +1,195 @@
+{% load i18n %}
+{% include "rag_sandbox_tab/templates/rag_sandbox_assets.html" %}
+
+<div id="rgs-tab" class="rgs">
+  <div class="rgs-head">
+    <h4 class="rgs-title">{{ resource.name }}</h4>
+    {% if ready %}
+    <span class="rgs-pill ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Ready" %}</span>
+    {% else %}
+    <span class="rgs-pill live"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {% trans "Installing" %}</span>
+    {% endif %}
+    {% if chat_url %}
+    <a class="btn btn-primary" href="{{ chat_url }}" target="_blank" rel="noopener">
+      <i class="bi bi-chat-dots" aria-hidden="true"></i> {% trans "Open chat" %}
+    </a>
+    {% endif %}
+  </div>
+
+  <div class="rgs-cards">
+    <div class="rgs-card">
+      <div class="rgs-card-k">{% trans "GPU" %}</div>
+      <div class="rgs-big">{{ gpu_type|default:"-" }}</div>
+      {% if gpu_summary %}<div class="rgs-small">{{ gpu_summary }}</div>{% endif %}
+    </div>
+    <div class="rgs-card">
+      <div class="rgs-card-k">{% trans "Documents" %}</div>
+      <div class="rgs-big">{{ doc_count }}</div>
+    </div>
+    <div class="rgs-card">
+      <div class="rgs-card-k">{% trans "Chunks" %}</div>
+      <div class="rgs-big">{{ chunk_count }}</div>
+    </div>
+    <div class="rgs-card">
+      <div class="rgs-card-k">{% trans "Lease" %}</div>
+      {% if lease_date %}
+      <div class="rgs-big {{ lease_state }}">{{ lease_date }}</div>
+      <div class="rgs-small">{{ lease_note }}</div>
+      {% else %}
+      <div class="rgs-big">{% trans "No expiry" %}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="rgs-sec">
+    <div class="rgs-eyebrow">{% trans "Endpoints" %}</div>
+    <div class="rgs-rows">
+      <div class="rgs-row"><div class="k">{% trans "Chat URL" %}</div>
+        <div class="v">{% if chat_url %}<a href="{{ chat_url }}" target="_blank" rel="noopener">{{ chat_url }}</a>{% else %}-{% endif %}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "OpenAI-compatible endpoint" %}</div>
+        <div class="v">
+          {% if api_url %}<code id="rgs-api">{{ api_url }}</code>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-rgs-copy="#rgs-api"><i class="bi bi-clipboard" aria-hidden="true"></i> {% trans "Copy" %}</button>
+          {% else %}-{% endif %}
+          <div class="rgs-hint">{% trans "Authenticate with an API key from Open WebUI > Settings > Account" %}</div>
+        </div></div>
+      <div class="rgs-row"><div class="k">{% trans "Chat model" %}</div><div class="v">{{ chat_model|default:"-" }}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Embedding model" %}</div><div class="v">{{ embedding_model|default:"-" }}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Stack versions" %}</div><div class="v">{{ stack_versions|default:"-" }}</div></div>
+    </div>
+  </div>
+
+  <div class="rgs-sec">
+    <div class="rgs-eyebrow">{% trans "Ingestion" %}</div>
+    <div class="rgs-rows">
+      <div class="rgs-row"><div class="k">{% trans "Status" %}</div><div class="v">{{ ingest_status|default:"-" }}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Last ingestion" %}</div>
+        <div class="v">{% if ingest_at %}<time data-rgs-time datetime="{{ ingest_at }}">{{ ingest_at }}</time>{% else %}-{% endif %}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Document bucket" %}</div><div class="v">{{ bucket|default:"-" }}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Region" %}</div><div class="v">{{ region|default:"-" }}</div></div>
+    </div>
+  </div>
+
+  <div class="rgs-sec">
+    <div class="rgs-eyebrow">{% trans "Access" %}</div>
+    <div class="rgs-rows">
+      <div class="rgs-row"><div class="k">{% trans "Sign-in email" %}</div><div class="v">{{ owner_email|default:"-" }}</div></div>
+      {% if show_password %}
+      <div class="rgs-row"><div class="k">{% trans "Initial password" %}</div>
+        <div class="v">
+          {% if password %}
+          <code id="rgs-pw" data-secret="{{ password }}">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</code>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="rgs-pw-toggle">{% trans "Show" %}</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="rgs-pw-copy"><i class="bi bi-clipboard" aria-hidden="true"></i> {% trans "Copy" %}</button>
+          {% else %}-{% endif %}
+        </div></div>
+      {% endif %}
+      <div class="rgs-row"><div class="k">{% trans "Users" %}</div>
+        <div class="v">{% for u in users %}<div>{{ u }}</div>{% empty %}-{% endfor %}</div></div>
+      <div class="rgs-row"><div class="k">{% trans "Allowed network" %}</div><div class="v">{{ allowed_cidr|default:"-" }}</div></div>
+    </div>
+  </div>
+
+  {% if upload_url %}
+  <div class="rgs-sec">
+    <div class="rgs-eyebrow">{% trans "Add documents" %}</div>
+    <form class="rgs-upload" id="rgs-upload" action="{{ upload_url }}" method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="mb-2">
+        <input class="form-control" type="file" name="files" multiple accept="{{ allowed_extensions }}" required>
+        <div class="rgs-hint">{% blocktrans %}Up to {{ max_files }} files, {{ max_mb }} MB each. PDF, TXT, MD, DOCX, HTML or CSV.{% endblocktrans %}</div>
+      </div>
+      <button type="submit" class="btn btn-primary" id="rgs-upload-btn">
+        <i class="bi bi-upload" aria-hidden="true"></i> {% trans "Upload and ingest" %}
+      </button>
+      <span class="spinner-border spinner-border-sm d-none" id="rgs-spin" role="status" aria-hidden="true"></span>
+      <div class="rgs-msg" id="rgs-msg" role="status"></div>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById("rgs-tab");
+  if (!root) { return; }
+
+  function copy(text, btn) {
+    function done() {
+      var old = btn.innerHTML;
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.innerHTML = old; }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+      return;
+    }
+    var ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  root.querySelectorAll("[data-rgs-copy]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var el = root.querySelector(btn.getAttribute("data-rgs-copy"));
+      if (el) { copy(el.textContent.trim(), btn); }
+    });
+  });
+
+  // Last ingestion in the viewer's local time; the raw string stays on failure.
+  root.querySelectorAll("time[data-rgs-time]").forEach(function (el) {
+    var raw = el.getAttribute("datetime") || "";
+    var iso = /(Z|[+-]\d\d:?\d\d)$/.test(raw) ? raw : raw + "Z";
+    var d = new Date(iso);
+    if (!isNaN(d.getTime())) { el.textContent = d.toLocaleString(); }
+  });
+
+  var pw = document.getElementById("rgs-pw");
+  if (pw) {
+    var shown = false, mask = pw.textContent;
+    var toggle = document.getElementById("rgs-pw-toggle");
+    toggle.addEventListener("click", function () {
+      shown = !shown;
+      pw.textContent = shown ? pw.getAttribute("data-secret") : mask;
+      toggle.textContent = shown ? "Hide" : "Show";
+    });
+    document.getElementById("rgs-pw-copy").addEventListener("click", function () {
+      copy(pw.getAttribute("data-secret"), this);
+    });
+  }
+
+  var form = document.getElementById("rgs-upload");
+  if (form) {
+    var msg = document.getElementById("rgs-msg");
+    var spin = document.getElementById("rgs-spin");
+    var btn = document.getElementById("rgs-upload-btn");
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      msg.className = "rgs-msg"; msg.textContent = "";
+      btn.disabled = true; spin.classList.remove("d-none");
+      fetch(form.action, {
+        method: "POST", body: new FormData(form), credentials: "same-origin",
+        headers: { "X-Requested-With": "XMLHttpRequest" }
+      }).then(function (r) {
+        return r.json().catch(function () { return { ok: false, error: "Unexpected response (HTTP " + r.status + ")." }; });
+      }).then(function (data) {
+        msg.className = "rgs-msg " + (data.ok ? "ok" : "bad");
+        msg.textContent = data.ok ? (data.message || "Uploaded.") : (data.error || "Upload failed.");
+        if (data.ok && data.job_url) {
+          msg.appendChild(document.createTextNode(" "));
+          var a = document.createElement("a");
+          a.href = data.job_url; a.target = "_blank"; a.rel = "noopener";
+          a.textContent = "View job " + data.job_id;
+          msg.appendChild(a);
+        }
+        if (data.ok) { form.reset(); }
+      }).catch(function (e) {
+        msg.className = "rgs-msg bad"; msg.textContent = "Upload failed: " + e;
+      }).then(function () {
+        btn.disabled = false; spin.classList.add("d-none");
+      });
+    });
+  }
+})();
+</script>

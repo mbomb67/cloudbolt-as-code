@@ -13,9 +13,11 @@ import contextlib
 import importlib
 import json
 import os
+import queue
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
@@ -164,7 +166,8 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.servers = [make_server(1), make_server(2), make_server(3)]
-        self.settings = {"visibility": "linux", "patch_timeout_min": 90, "restart_wait_min": 30, "patching": True}
+        self.settings = {"visibility": "linux", "patch_timeout_min": 90, "restart_wait_min": 30, "patching": True,
+                         "patch_parallel": 1}
         self.marker = None
         self.marker_writes = []
         self.last = None
@@ -305,22 +308,22 @@ class Base(unittest.TestCase):
 
 # ---------------------------------------------------------------- the run
 class FlowTests(Base):
-    def test_servers_go_one_at_a_time_in_the_resource_order(self):
+    def test_servers_go_in_the_resource_order_when_the_limit_is_one(self):
         job, (status, output, errors, outputs) = self.go()
         self.assertEqual((status, errors), ("SUCCESS", ""))
         self.assertEqual([call["id"] for call in self.engine_calls], [1, 2, 3])
         self.assertEqual(outputs["order"], [1, 2, 3])
         self.assertEqual(outputs["counts"], {"updated": 3, "no_updates": 0, "restart_pending": 0, "failed": 0, "skipped": 0})
         self.assertEqual(outputs["resource_id"], RESOURCE_ID)
-        self.assertIsNone(outputs["stopped_at"])
+        self.assertNotIn("stopped_at", outputs)
         self.assertEqual(list(outputs["servers"]), ["1", "2", "3"])
         self.assertEqual(outputs["servers"]["1"]["hostname"], "web-01")
         self.assertIn("web-02: 4 packages updated.", output)
 
     def test_progress_names_the_server_before_it_starts(self):
         self.go()
-        self.assertEqual(self.progress_calls, [("Server 1 of 3: web-01", 0, 3), ("Server 2 of 3: web-02", 1, 3),
-                                               ("Server 3 of 3: web-03", 2, 3)])
+        self.assertEqual([message for message, done, total in self.progress_calls],
+                         ["Server 1 of 3: web-01", "Server 2 of 3: web-02", "Server 3 of 3: web-03"])
 
     def test_the_restart_flag_reaches_every_server(self):
         self.go(restart="false")
@@ -364,41 +367,43 @@ class FlowTests(Base):
         self.assertEqual(status, "WARNING")
         self.assertEqual(outputs["counts"]["updated"], 3)
 
-    def test_the_run_stops_at_the_first_failure_and_reports_the_rest_as_skipped(self):
+    def test_a_failure_does_not_stop_the_servers_after_it(self):
         self.engine[2] = record("failed", message="The update stopped before it finished.")
         _, (status, output, errors, outputs) = self.go()
-        self.assertEqual([call["id"] for call in self.engine_calls], [1, 2])
-        self.assertEqual(outputs["stopped_at"], 2)
-        self.assertEqual(outputs["counts"], {"updated": 1, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 1})
-        self.assertEqual(outputs["servers"]["3"]["status"], "skipped")
-        self.assertIn("not attempted, web-02 failed", outputs["servers"]["3"]["message"])
-        self.assertIn("web-02 failed", errors)
+        self.assertEqual([call["id"] for call in self.engine_calls], [1, 2, 3])
+        self.assertNotIn("stopped_at", outputs)
+        self.assertEqual(outputs["counts"], {"updated": 2, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 0})
+        self.assertEqual(outputs["servers"]["3"]["status"], "updated")
+        self.assertEqual(errors, "web-02 failed: The update stopped before it finished.")
+        self.assertNotIn("not attempted", output + errors)
         self.assertEqual(status, "FAILURE")
+        self.assertEqual(self.last["status"], "failure")
 
-    def test_a_first_server_failure_with_nothing_updated_is_a_failure(self):
+    def test_several_failures_are_counted_and_the_first_is_named(self):
         self.engine[1] = record("failed", message="Could not be reached.")
+        self.engine[3] = record("failed", message="Disk full.")
         _, (status, output, errors, outputs) = self.go()
         self.assertEqual(status, "FAILURE")
-        self.assertEqual(len(self.engine_calls), 1)
-        self.assertEqual(outputs["counts"], {"updated": 0, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 2})
-        self.assertEqual(self.last["status"], "failure")
+        self.assertEqual(len(self.engine_calls), 3)
+        self.assertEqual(outputs["counts"], {"updated": 1, "no_updates": 0, "restart_pending": 0, "failed": 2, "skipped": 0})
+        self.assertEqual(errors, "2 servers failed. First failure (web-01): Could not be reached.")
 
     def test_an_unexpected_error_in_the_engine_is_a_failure_of_that_server(self):
         self.engine[1] = RuntimeError("boom")
         _, (status, output, errors, outputs) = self.go()
         self.assertEqual(outputs["servers"]["1"]["status"], "failed")
-        self.assertEqual(len(self.engine_calls), 1)
+        self.assertEqual(len(self.engine_calls), 3)
         self.assertEqual(status, "FAILURE")
 
-    def test_a_server_the_engine_did_not_touch_is_skipped_and_the_run_goes_on(self):
+    def test_a_server_the_engine_refused_to_start_is_a_failure_and_the_run_goes_on(self):
+        # The bulk run reports it the same way (vuln_patch._work_on).
         self.engine[1] = patch.PatchFailed("Job 5 is still running on this server; wait for it to finish.")
         _, (status, output, errors, outputs) = self.go()
-        self.assertEqual(outputs["servers"]["1"]["status"], "skipped")
+        self.assertEqual(outputs["servers"]["1"]["status"], "failed")
         self.assertIn("still running", outputs["servers"]["1"]["message"])
         self.assertEqual([call["id"] for call in self.engine_calls], [1, 2, 3])
-        self.assertEqual(outputs["counts"], {"updated": 2, "no_updates": 0, "restart_pending": 0, "failed": 0, "skipped": 1})
-        self.assertEqual(status, "WARNING")
-        self.assertIsNone(outputs["stopped_at"])
+        self.assertEqual(outputs["counts"], {"updated": 2, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 0})
+        self.assertEqual(status, "FAILURE")
 
     def test_an_ineligible_server_is_skipped_with_its_reason(self):
         self.codes[2] = "powered_off"
@@ -449,17 +454,12 @@ class PermissionTests(Base):
         self.assertEqual(len(self.permission_profiles), 3)
         self.assertTrue(all(profile.id == OWNER_ID and profile.user.is_active for profile in self.permission_profiles))
 
-    def test_an_owner_who_is_deactivated_mid_run_gets_no_more_servers(self):
-        def deactivate(server):
-            self.active_user = False
-            return record()
-
-        self.engine[1] = deactivate
+    def test_an_owner_who_is_deactivated_gets_no_server_updated(self):
+        self.active_user = False
         _, (status, output, errors, outputs) = self.go()
-        self.assertEqual([call["id"] for call in self.engine_calls], [1])
-        self.assertEqual(self.ids_by_status(outputs, "skipped"), [2, 3])
-        self.assertEqual(outputs["servers"]["2"]["hostname"], "web-02")
-        self.assertEqual(status, "WARNING")
+        self.assertEqual(self.engine_calls, [])
+        self.assertEqual(self.ids_by_status(outputs, "skipped"), [1, 2, 3])
+        self.assertEqual(status, "FAILURE")
 
     def test_an_owner_whose_profile_is_gone_updates_nothing(self):
         self.profile_gone = True
@@ -502,30 +502,19 @@ class InFlightAndNamesTests(Base):
 
         return runs, mock.patch.object(rsrc._Run, "close", close)
 
-    def test_a_cancel_during_an_update_marks_that_server_and_skips_the_rest(self):
+    def test_a_cancel_during_an_update_leaves_no_server_reported_as_untouched(self):
         self.engine[2] = CancelJob()
         runs, spy = self.spy_close()
         with spy, self.assertRaises(CancelJob):
             self.go()
         run = runs[0]
-        self.assertEqual(run.results[1]["status"], "updated")
-        self.assertEqual(run.results[2]["status"], "failed")
-        self.assertEqual(run.results[2]["message"], rsrc.IN_FLIGHT)
-        self.assertIn("may still finish", rsrc.IN_FLIGHT)
-        self.assertEqual(run.results[3]["status"], "skipped")
-        self.assertIn("web-02: The job was canceled while this server was updating.", "\n".join(run.lines))
+        for server_id in (1, 2, 3):
+            self.assertEqual(run.results[server_id]["status"], "skipped")
+            self.assertEqual(run.results[server_id]["message"], "Skipped: {}.".format(rsrc.CANCELED_MID_RUN))
+        self.assertIn("may have started or finished", rsrc.CANCELED_MID_RUN)
         self.assertEqual(self.last["status"], "warning")
-        self.assertEqual(self.last["counts"]["failed"], 1)
-        self.assertEqual(self.last["counts"]["skipped"], 1)
+        self.assertEqual(self.last["counts"]["skipped"], 3)
         self.assertTrue(any(patch.GUEST_KEEPS_RUNNING in m for m, d, t in self.progress_calls))
-
-    def test_a_cancel_in_the_first_server_skips_the_two_after_it(self):
-        self.engine[1] = CancelJob()
-        runs, spy = self.spy_close()
-        with spy, self.assertRaises(CancelJob):
-            self.go()
-        self.assertEqual(runs[0].results[1]["message"], rsrc.IN_FLIGHT)
-        self.assertEqual(self.last["counts"]["skipped"], 2)
 
     def test_an_error_in_the_fetch_of_one_server_skips_it_and_goes_on(self):
         def broken(server_id):
@@ -585,6 +574,159 @@ class InFlightAndNamesTests(Base):
             self.go()
         self.assertEqual(runs[0].results[3]["hostname"], "Server 3")
         self.assertNotIn("web-03", "\n".join(runs[0].lines))
+
+
+# ---------------------------------------------------------------- the servers update together
+class ParallelTests(Base):
+    """The resource run uses vuln_patch._run_parallel, with the setting "Servers updated at the same time". The fake
+    engine blocks on events the test controls, so the count of servers updating at once is exact."""
+
+    def setUp(self):
+        super().setUp()
+        self.servers = [make_server(i) for i in range(1, 6)]
+        self.settings["patch_parallel"] = 3
+        self.settings["rematch_workers"] = 1
+        self.lock = threading.Lock()
+        self.started = queue.Queue()
+        self.gates = {}
+        self.now = 0
+        self.peak = 0
+        self.fail = set()
+        for patcher in (mock.patch.object(patch, "_patch_one", self._gated),
+                        mock.patch.object(patch, "_close_connection", lambda: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.open_all)
+
+    def gate(self, server_id):
+        with self.lock:
+            return self.gates.setdefault(server_id, threading.Event())
+
+    def open_all(self):
+        for server in self.servers:
+            self.gate(server.id).set()
+
+    def _gated(self, job, server, restart, cfg):
+        with self.lock:
+            self.now += 1
+            self.peak = max(self.peak, self.now)
+        self.started.put(server.id)
+        try:
+            if not self.gate(server.id).wait(15):
+                raise AssertionError("the test never released server {}".format(server.id))
+        finally:
+            with self.lock:
+                self.now -= 1
+        if server.id in self.fail:
+            return dict(record("failed", message="Disk full."), hostname=server.hostname)
+        return dict(record("updated"), hostname=server.hostname)
+
+    def run_in_thread(self):
+        box = {}
+
+        def target():
+            try:
+                box["result"] = self.go()[1]
+            except BaseException as exc:
+                box["error"] = exc
+
+        thread = threading.Thread(target=target, daemon=True)
+        thread.start()
+        return thread, box
+
+    def finish(self, thread, box):
+        thread.join(15)
+        self.assertFalse(thread.is_alive(), "the run did not end")
+        self.assertNotIn("error", box, box.get("error"))
+        return box["result"]
+
+    def test_servers_start_together_up_to_the_limit(self):
+        thread, box = self.run_in_thread()
+        first = sorted(self.started.get(timeout=15) for _ in range(3))
+        self.assertEqual(first, [1, 2, 3])
+        # The fourth waits for a slot while three update.
+        self.assertRaises(queue.Empty, self.started.get, timeout=0.3)
+        self.assertEqual(self.now, 3)
+        self.open_all()
+        status, output, errors, outputs = self.finish(thread, box)
+        self.assertEqual(self.peak, 3)
+        self.assertEqual((status, errors), ("SUCCESS", ""))
+        self.assertEqual(outputs["counts"]["updated"], 5)
+        self.assertEqual(list(outputs["servers"]), ["1", "2", "3", "4", "5"])
+        self.assertIsNone(self.marker)
+
+    def test_a_failure_in_one_does_not_stop_the_others(self):
+        self.fail = {1}
+        thread, box = self.run_in_thread()
+        for _ in range(3):
+            self.started.get(timeout=15)
+        self.gate(1).set()
+        # Server 1 failed while 2 and 3 still run: the next one starts anyway.
+        self.assertEqual(self.started.get(timeout=15), 4)
+        self.open_all()
+        status, output, errors, outputs = self.finish(thread, box)
+        self.assertEqual(outputs["counts"], {"updated": 4, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 0})
+        self.assertEqual(status, "FAILURE")
+        self.assertEqual(errors, "web-01 failed: Disk full.")
+        self.assertNotIn("not attempted", output)
+
+    def test_ineligible_servers_are_skipped_and_never_started(self):
+        self.codes[2] = "powered_off"
+        self.no_patch.add(4)
+        self.open_all()
+        thread, box = self.run_in_thread()
+        status, output, errors, outputs = self.finish(thread, box)
+        started = []
+        while not self.started.empty():
+            started.append(self.started.get())
+        self.assertEqual(sorted(started), [1, 3, 5])
+        self.assertEqual(outputs["servers"]["2"]["message"], "Skipped: powered off.")
+        self.assertIn("may not install updates", outputs["servers"]["4"]["message"])
+        self.assertEqual(outputs["counts"]["skipped"], 2)
+        self.assertEqual(outputs["counts"]["updated"], 3)
+        self.assertEqual(status, "WARNING")
+
+    def test_a_mix_of_success_failure_and_skip_ends_as_a_failure(self):
+        # The rule of vuln_patch.run_patch: any failed server makes the job a failure, whatever else happened.
+        self.fail = {3}
+        self.codes[5] = "powered_off"
+        self.open_all()
+        thread, box = self.run_in_thread()
+        status, output, errors, outputs = self.finish(thread, box)
+        self.assertEqual(outputs["counts"], {"updated": 3, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 1})
+        self.assertEqual(status, "FAILURE")
+        self.assertEqual(self.last["status"], "failure")
+        self.assertEqual(self.last["counts"], outputs["counts"])
+
+    def test_a_restart_pending_server_with_the_rest_updated_is_a_warning(self):
+        self.engine = {}
+        original = self._gated
+
+        def gated(job, server, restart, cfg):
+            done = original(job, server, restart, cfg)
+            return dict(record("restart_pending"), hostname=server.hostname) if server.id == 2 else done
+
+        self.open_all()
+        with mock.patch.object(patch, "_patch_one", gated):
+            thread, box = self.run_in_thread()
+            status, output, errors, outputs = self.finish(thread, box)
+        self.assertEqual(status, "WARNING")
+        self.assertEqual(outputs["counts"]["restart_pending"], 1)
+        self.assertEqual(outputs["counts"]["updated"], 4)
+
+    def test_a_limit_of_one_runs_the_servers_one_after_another(self):
+        self.settings["patch_parallel"] = 1
+        self.open_all()
+        thread, box = self.run_in_thread()
+        self.finish(thread, box)
+        self.assertEqual(self.peak, 1)
+
+    def test_the_marker_is_cleared_after_a_parallel_run(self):
+        self.open_all()
+        thread, box = self.run_in_thread()
+        self.finish(thread, box)
+        self.assertIsNone(self.marker)
+        self.assertEqual(len(self.record_writes), 1)
 
 
 # ---------------------------------------------------------------- gates, budget, cancel, marker
@@ -721,7 +863,7 @@ class BudgetTests(Base):
         self.assertIsNone(self.marker)
         self.assertEqual(len(self.record_writes), 1)
         self.assertEqual(self.last["status"], "warning")
-        self.assertEqual(self.last["counts"], {"updated": 1, "no_updates": 0, "restart_pending": 0, "failed": 1, "skipped": 1})
+        self.assertEqual(self.last["counts"], {"updated": 0, "no_updates": 0, "restart_pending": 0, "failed": 0, "skipped": 3})
         self.assertTrue(any(patch.GUEST_KEEPS_RUNNING in message for message, done, total in self.progress_calls))
 
     def test_the_marker_is_cleared_when_the_run_ends_in_an_error(self):

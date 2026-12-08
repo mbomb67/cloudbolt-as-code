@@ -7,13 +7,14 @@ Scripts travel through kubevirt_api_tunnel, so CloudBolt needs no route to the g
     from shared_modules import vm_tier_scripts as tiers
 
     server = tiers.tier_server(resource, "DB")
-    output = tiers.run(server, tiers.ENABLE_PACKAGE_REPOS + "sudo dnf -y install mariadb-server")
+    output = tiers.run(server, tiers.enable_package_repos() + "sudo dnf -y install mariadb-server")
     script = tiers.write_file("/etc/app/config.json", text, mode="0640", group="apache")
 
 tier_server and run raise TierError with a message that can go straight to the job's error field.
 """
 
 import base64
+import re
 
 import paramiko
 
@@ -61,10 +62,10 @@ PREAMBLE = """set -euo pipefail
 if command -v cloud-init >/dev/null 2>&1; then sudo cloud-init status --wait >/dev/null 2>&1 || true; fi
 """
 
-# RHEL guests that are not registered with Red Hat have no package repositories. CentOS Stream 9
-# carries the same package set, so its BaseOS and AppStream are added when dnf has no repository.
-# A registered guest already has repositories and is left alone. Mixing Stream packages into RHEL is
-# fine for a lab and unsupported for production: register the guest instead.
+# RHEL guests that are not registered with Red Hat have no package repositories. Without a Red Hat
+# Subscription connection (see enable_package_repos), CentOS Stream 9 BaseOS and AppStream are added
+# when dnf has no repository. That installs the tiers, but the guest cannot be patched later: Stream
+# and RHEL packages conflict (openssl-fips-provider is one). A registered guest is left alone.
 # Repository layout and keys: https://www.centos.org/download/mirrors/ https://www.centos.org/keys/
 ENABLE_PACKAGE_REPOS = """if [ -z "$(sudo dnf -q repolist --enabled 2>/dev/null)" ]; then
   echo "No package repositories on this guest; adding CentOS Stream 9 BaseOS and AppStream."
@@ -85,6 +86,52 @@ enabled=1
 REPO
 fi
 """
+
+# A connection with this name holds the Red Hat organization ID as its username and an activation
+# key as its password. With Simple Content Access, registering is all a guest needs to get Red Hat's
+# BaseOS and AppStream repositories; nothing is attached.
+# https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/9/html/automatically_installing_rhel/registering-rhel-by-using-subscription-manager_rhel-installer
+# https://access.redhat.com/articles/simple-content-access
+RED_HAT_CONNECTION = "Red Hat Subscription"
+
+# Organization IDs are digits; activation key names are letters, digits, '-', '_' and '.'. Checking them
+# here also means they can go into the shell between single quotes.
+_ORG_ID = re.compile(r"^[0-9]{1,20}$")
+_ACTIVATION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+
+
+def enable_package_repos():
+    """Shell that gives a guest with no package repository its repositories.
+
+    With the Red Hat Subscription connection, an unregistered RHEL guest is registered with Red Hat
+    and gets Red Hat's own repositories, so Install updates can patch it later. Without it, the
+    guest gets CentOS Stream 9 (ENABLE_PACKAGE_REPOS).
+    """
+    from utilities.models import ConnectionInfo
+
+    conn = ConnectionInfo.objects.filter(name=RED_HAT_CONNECTION).first()
+    if conn is None:
+        return ENABLE_PACKAGE_REPOS
+    org = (conn.username or "").strip()
+    key = (conn.password or "").strip()
+    if not _ORG_ID.match(org) or not _ACTIVATION_KEY.match(key):
+        # Fails inside the script, so the step reports it like any other script failure.
+        return (
+            f"echo \"The '{RED_HAT_CONNECTION}' connection needs the Red Hat organization ID as its "
+            "username and an activation key name as its password.\" >&2\nexit 1\n"
+        )
+    # The key is on the subscription-manager command line for the moment it runs; run() never logs
+    # the script. An earlier build's Stream repository file is removed once Red Hat's repos exist.
+    return f"""if command -v subscription-manager >/dev/null 2>&1 && ! sudo subscription-manager identity >/dev/null 2>&1; then
+  echo "Registering this guest with Red Hat."
+  sudo subscription-manager register --org='{org}' --activationkey='{key}'
+  if ! sudo dnf -q repolist --enabled 2>/dev/null | grep -q '^rhel-'; then
+    echo "The guest is registered with Red Hat but has no Red Hat repository: check that the organization's subscriptions include RHEL." >&2
+    exit 1
+  fi
+  sudo rm -f /etc/yum.repos.d/centos-stream.repo
+fi
+""" + ENABLE_PACKAGE_REPOS
 
 
 def write_file(path, content, mode="0644", owner="root", group="root"):

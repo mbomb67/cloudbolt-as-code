@@ -1,0 +1,40 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Optional: http(s) URLs, one per line, that the sandbox downloads into its bucket before ingesting. Leave empty to ingest what is already in the bucket.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-9consmeh",
+            "label": "Document URLs",
+            "name": "rag_document_urls",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "TXT",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "rag_document_urls"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Runs the sandbox's ingestion job, which chunks and embeds new or changed documents from its S3 bucket into Qdrant.",
+    "id": "OHK-1trxn0x6",
+    "max_retries": 0,
+    "name": "Add AI RAG Sandbox Documents",
+    "resource_technologies": [],
+    "script_filename": "OHK-1trxn0x6_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

@@ -1,0 +1,13 @@
+{
+    "contents": [
+        "blueprints/BP-8q96hrmd",
+        "extensions/XUI-xiz7q9j3"
+    ],
+    "description": "Self-service GPU sandbox on AWS for retrieval-augmented generation (Ollama, Qdrant, Open WebUI) with its day-2 actions and the Sandbox tab.",
+    "id": "PKG-poak2gkz",
+    "last_updated": "2026-12-02",
+    "metadata_version": "2026.1.0",
+    "minimum_version_required": "",
+    "name": "AI RAG Sandbox",
+    "version": "1.0.0"
+}
