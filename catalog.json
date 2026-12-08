@@ -116,6 +116,29 @@
     ]
   },
   {
+    "id": "BP-8q96hrmd",
+    "type": "blueprints",
+    "name": "AI RAG Sandbox (AWS)",
+    "description": "Orders a self-service GPU sandbox on AWS for retrieval-augmented generation: Ollama, Qdrant and Open WebUI on one EC2 GPU instance, with a per-sandbox S3 document bucket, cited answers, and day-2 actions to add users, change the GPU size, extend the lease, add documents and retire with a verified zero-orphan cleanup.",
+    "path": "blueprints/BP-8q96hrmd",
+    "readme": "blueprints/BP-8q96hrmd/README.md",
+    "uses": [
+      "orchestration_actions/HPA-qb0w86mi",
+      "plugins/OHK-1rbtupnl",
+      "plugins/OHK-j4yv7gxw",
+      "plugins/OHK-rd3pnbf7",
+      "resource_actions/RSA-2a66jhvb",
+      "resource_actions/RSA-ekq0mwen",
+      "resource_actions/RSA-kc2ct2uo",
+      "resource_actions/RSA-vacor23z",
+      "resource_actions/RSA-xitxxlpy"
+    ],
+    "used_by": [],
+    "packages": [
+      "packages/PKG-poak2gkz"
+    ]
+  },
+  {
     "id": "BP-9ph7xcok",
     "type": "blueprints",
     "name": "Windows Server with Data Disks",
@@ -875,6 +898,20 @@
       "packages/PKG-bo8ensty",
       "packages/PKG-yrpqo1o0",
       "packages/PKG-xev1ob4t"
+    ]
+  },
+  {
+    "id": "XUI-xiz7q9j3",
+    "type": "extensions",
+    "name": "AI RAG Sandbox",
+    "description": "Adds a Sandbox tab to AI RAG Sandbox resources with the chat link, GPU, document and lease figures, endpoints, ingestion status, access details, and an upload form that sends documents to the sandbox's bucket and runs Add Documents.",
+    "path": "extensions/XUI-xiz7q9j3",
+    "readme": "extensions/XUI-xiz7q9j3/README.md",
+    "uses": [],
+    "used_by": [],
+    "enabled": true,
+    "packages": [
+      "packages/PKG-poak2gkz"
     ]
   },
   {
@@ -1642,6 +1679,7 @@
       "plugins/OHK-cfciy0fo"
     ],
     "used_by": [
+      "blueprints/BP-8q96hrmd",
       "blueprints/BP-dogqi827",
       "blueprints/BP-r5apcf7e",
       "blueprints/BP-e4c0q58z",
@@ -1850,6 +1888,21 @@
       "orchestration_actions/HPA-g8pqv6uv",
       "parameters/CF-8pif9mbf",
       "parameters/CF-yqmreb5m"
+    ]
+  },
+  {
+    "id": "PKG-poak2gkz",
+    "type": "packages",
+    "name": "AI RAG Sandbox",
+    "description": "Self-service GPU sandbox on AWS for retrieval-augmented generation (Ollama, Qdrant, Open WebUI) with its day-2 actions and the Sandbox tab.",
+    "path": "packages/PKG-poak2gkz",
+    "readme": "packages/PKG-poak2gkz/README.md",
+    "uses": [],
+    "used_by": [],
+    "version": "1.0.0",
+    "contents": [
+      "blueprints/BP-8q96hrmd",
+      "extensions/XUI-xiz7q9j3"
     ]
   },
   {
@@ -2119,6 +2172,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-1rbtupnl",
+    "type": "plugins",
+    "name": "Retire AI RAG Sandbox",
+    "description": "Terminates the sandbox instance, deletes its volumes, security group, bucket and IAM role and profile, and fails unless a tag query finds zero orphans.",
+    "path": "plugins/OHK-1rbtupnl",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-1rel6s64",
     "type": "plugins",
     "name": "Set URL Parameter",
@@ -2129,6 +2197,21 @@
     "used_by": [
       "blueprints/BP-122nbdt5",
       "blueprints/BP-anonytrx"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-1trxn0x6",
+    "type": "plugins",
+    "name": "Add AI RAG Sandbox Documents",
+    "description": "Runs the sandbox's ingestion job, which chunks and embeds new or changed documents from its S3 bucket into Qdrant.",
+    "path": "plugins/OHK-1trxn0x6",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-2a66jhvb"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -2368,6 +2451,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-kx7mdgva"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-4dimgncn",
+    "type": "plugins",
+    "name": "Ask AI RAG Sandbox",
+    "description": "Asks the sandbox's assistant one question through Open WebUI's OpenAI-compatible API and returns the answer with the documents it cited.",
+    "path": "plugins/OHK-4dimgncn",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-ekq0mwen"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -3802,6 +3900,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-j4yv7gxw",
+    "type": "plugins",
+    "name": "Install AI RAG Stack",
+    "description": "Installs Ollama, Qdrant and Open WebUI on the GPU server over SSM, pulls the models, creates the owner's account and the cited-answers assistant, and confirms the GPUs.",
+    "path": "plugins/OHK-j4yv7gxw",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-jb16kobi",
     "type": "plugins",
     "name": "AWS Security Group Build",
@@ -4418,6 +4531,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-oxzu7qfp",
+    "type": "plugins",
+    "name": "Extend AI RAG Sandbox Lease",
+    "description": "Moves the sandbox's expiration date out by a number of days.",
+    "path": "plugins/OHK-oxzu7qfp",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-vacor23z"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-p962x9z6",
     "type": "plugins",
     "name": "Configure Data Disks (Oracle Linux)",
@@ -4485,6 +4613,7 @@
       "resource_actions/RSA-nvwe7u4b",
       "resource_actions/RSA-kx7mdgva",
       "resource_actions/RSA-1qdgexp2",
+      "resource_actions/RSA-vacor23z",
       "resource_actions/RSA-03qqsnft"
     ],
     "plugin_type": "CloudBolt Plug-in"
@@ -4619,6 +4748,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-qxwh02ue",
+    "type": "plugins",
+    "name": "Add AI RAG Sandbox User",
+    "description": "Creates an Open WebUI account on the sandbox for a named person and returns a temporary password.",
+    "path": "plugins/OHK-qxwh02ue",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-xitxxlpy"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-r1imfgdx",
     "type": "plugins",
     "name": "Add Resource Group to Environment",
@@ -4647,6 +4791,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-rd3pnbf7",
+    "type": "plugins",
+    "name": "Configure AI RAG Sandbox Access",
+    "description": "Creates the sandbox's S3 document bucket, IAM role and instance profile and chat UI security group, and attaches them to the GPU instance.",
+    "path": "plugins/OHK-rd3pnbf7",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-rvuo63r2",
     "type": "plugins",
     "name": "Update EKS Version",
@@ -4671,6 +4830,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-qwku9lip"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-sg04eyy0",
+    "type": "plugins",
+    "name": "Change AI RAG Sandbox GPU Size",
+    "description": "Stops the sandbox, changes its GPU instance type within quota, starts it and confirms the GPUs with nvidia-smi.",
+    "path": "plugins/OHK-sg04eyy0",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-mo5w8ehg"
+    ],
+    "used_by": [
+      "resource_actions/RSA-kc2ct2uo"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -5626,6 +5800,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-2a66jhvb",
+    "type": "resource_actions",
+    "name": "Add Documents",
+    "description": "Runs the sandbox's ingestion job, which chunks and embeds new or changed documents from its S3 bucket into Qdrant.",
+    "path": "resource_actions/RSA-2a66jhvb",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-1trxn0x6"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-2f01ppuc",
     "type": "resource_actions",
     "name": "AKS Namespace Connection Details",
@@ -5911,6 +6100,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-ekq0mwen",
+    "type": "resource_actions",
+    "name": "Ask a Question",
+    "description": "Asks the sandbox's assistant one question through Open WebUI's OpenAI-compatible API and returns the answer with the documents it cited.",
+    "path": "resource_actions/RSA-ekq0mwen",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-4dimgncn"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-f7wb11ny",
     "type": "resource_actions",
     "name": "List Access",
@@ -6133,6 +6337,21 @@
     ],
     "used_by": [
       "blueprints/BP-zmeot1ff"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-kc2ct2uo",
+    "type": "resource_actions",
+    "name": "Change GPU Size",
+    "description": "Stops the sandbox, changes its GPU instance type within quota, starts it and confirms the GPUs with nvidia-smi.",
+    "path": "resource_actions/RSA-kc2ct2uo",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-sg04eyy0"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
     ],
     "enabled": true
   },
@@ -6411,6 +6630,22 @@
     "enabled": true
   },
   {
+    "id": "RSA-vacor23z",
+    "type": "resource_actions",
+    "name": "Extend Lease",
+    "description": "Moves the sandbox's expiration date out by a number of days.",
+    "path": "resource_actions/RSA-vacor23z",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-oxzu7qfp",
+      "plugins/OHK-plot9gy7"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-vz9sbjto",
     "type": "resource_actions",
     "name": "Scale GKE Node Pool",
@@ -6497,6 +6732,21 @@
     ],
     "used_by": [
       "blueprints/BP-r5apcf7e"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-xitxxlpy",
+    "type": "resource_actions",
+    "name": "Add User",
+    "description": "Creates an Open WebUI account on the sandbox for a named person and returns a temporary password.",
+    "path": "resource_actions/RSA-xitxxlpy",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-qxwh02ue"
+    ],
+    "used_by": [
+      "blueprints/BP-8q96hrmd"
     ],
     "enabled": true
   },
@@ -7017,6 +7267,25 @@
       "plugins/OHK-l3j30r89",
       "plugins/OHK-xg47m1x2",
       "plugins/OHK-jm8j1513"
+    ]
+  },
+  {
+    "id": "SHM-mo5w8ehg",
+    "type": "shared_modules",
+    "name": "rag_sandbox",
+    "description": "Cloud-agnostic RAG stack installer and control script (Ollama, Qdrant, Open WebUI) plus the AWS bucket, IAM, security group, GPU resize and verified-teardown helpers for the AI RAG Sandbox.",
+    "path": "shared_modules/SHM-mo5w8ehg",
+    "readme": null,
+    "uses": [],
+    "used_by": [
+      "plugins/OHK-1trxn0x6",
+      "plugins/OHK-qxwh02ue",
+      "plugins/OHK-4dimgncn",
+      "plugins/OHK-sg04eyy0",
+      "plugins/OHK-rd3pnbf7",
+      "plugins/OHK-oxzu7qfp",
+      "plugins/OHK-j4yv7gxw",
+      "plugins/OHK-1rbtupnl"
     ]
   },
   {

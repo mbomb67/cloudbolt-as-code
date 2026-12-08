@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Creates the sandbox's S3 document bucket, IAM role and instance profile and chat UI security group, and attaches them to the GPU instance.",
+    "id": "OHK-rd3pnbf7",
+    "max_retries": 0,
+    "name": "Configure AI RAG Sandbox Access",
+    "resource_technologies": [],
+    "script_filename": "OHK-rd3pnbf7_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

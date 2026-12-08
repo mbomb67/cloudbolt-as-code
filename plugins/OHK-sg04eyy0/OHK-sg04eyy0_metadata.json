@@ -1,0 +1,40 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Instance type to move the sandbox to; each option shows whether it fits the account's G-instance vCPU quota.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-ezq6ecwk",
+            "label": "GPU Size",
+            "name": "rag_gpu_instance_type",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "rag_gpu_instance_type"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Stops the sandbox, changes its GPU instance type within quota, starts it and confirms the GPUs with nvidia-smi.",
+    "id": "OHK-sg04eyy0",
+    "max_retries": 0,
+    "name": "Change AI RAG Sandbox GPU Size",
+    "resource_technologies": [],
+    "script_filename": "OHK-sg04eyy0_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

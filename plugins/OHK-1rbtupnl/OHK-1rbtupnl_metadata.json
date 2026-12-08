@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-mo5w8ehg"
+        ]
+    },
+    "description": "Terminates the sandbox instance, deletes its volumes, security group, bucket and IAM role and profile, and fails unless a tag query finds zero orphans.",
+    "id": "OHK-1rbtupnl",
+    "max_retries": 0,
+    "name": "Retire AI RAG Sandbox",
+    "resource_technologies": [],
+    "script_filename": "OHK-1rbtupnl_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
