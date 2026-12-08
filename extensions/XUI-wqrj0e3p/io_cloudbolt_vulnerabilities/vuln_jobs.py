@@ -1077,8 +1077,8 @@ def match_and_parse(sbom_path, out_json, progress=None):
                 raise ScanFailed("The scanner's report could not be read.")
             ran = ran if isinstance(ran, dict) else {}
             parsed["matches"] = vuln_fold.unfold(parsed["matches"], ran.get("plan") or {"groups": []})
-            # peak_mb: the scanner's whole resident peak (wait4), which counts the database file pages it has
-            # mapped; own_mb: the largest memory it allocated itself (RssAnon); file_mb: the largest file pages.
+            # peak_mb: the scanner's resident high-water mark (VmHWM); own_mb: the most memory it allocated itself
+            # (RssAnon); file_mb: the most file pages it had mapped (RssFile). See vuln_tools._run_measured.
             stats = {
                 "peak_mb": _mb(ran.get("peak_kb")),
                 "own_mb": _mb(ran.get("anon_kb")),
@@ -1396,10 +1396,9 @@ def _run(job, server, scan_id, cfg, upload_url, targets_tools, token, pull, star
     add_server_event("MODIFICATION", server, "Vulnerability scan finished: " + message, job=job)
     stats = parsed_grype.get("stats") or {}
     if stats.get("seconds") is not None:
-        if stats.get("own_mb") is not None and stats.get("peak_mb") is not None:
-            # The whole peak counts the database file pages the scanner reads, which the system can drop again.
-            memory = " and up to {} MB of its own memory ({} MB counting the database pages it read)".format(
-                stats["own_mb"], stats["peak_mb"])
+        if stats.get("peak_mb") is not None and stats.get("own_mb") is not None and stats.get("file_mb") is not None:
+            memory = " and up to {} MB of memory ({} MB of it the scanner's own, {} MB database file pages)".format(
+                stats["peak_mb"], stats["own_mb"], stats["file_mb"])
         elif stats.get("peak_mb") is not None:
             memory = " and up to {} MB of memory".format(stats["peak_mb"])
         else:

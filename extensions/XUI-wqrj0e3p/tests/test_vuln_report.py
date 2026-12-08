@@ -332,9 +332,10 @@ class MeasuredRunTests(Base):
             self.run_it(proc, **kwargs)
         return caught.exception
 
-    def test_the_peak_comes_from_wait4(self):
+    def test_wait4_reaps_and_its_ru_maxrss_is_not_the_peak(self):
         proc = FakeProc(0)
-        self.assertEqual(self.run_it(proc), 123456)
+        with mock.patch.object(tools, "_status_kb", return_value=None):
+            self.assertIsNone(self.run_it(proc))     # nothing sampled: unknown, not wait4's 123456
         self.assertEqual(proc.returncode, 0)     # set, so Popen never waits again
         argv, kwargs = self.popen_args
         self.assertEqual(argv, ["grype", "a", "b"])
@@ -344,7 +345,9 @@ class MeasuredRunTests(Base):
         self.assertNotIn("user", kwargs)
 
     def test_the_run_is_sampled_for_its_own_memory_and_its_file_pages(self):
-        samples = iter([(1000, 50), (3000, 2000), (2000, 4000)])
+        samples = iter([{"hwm_kb": 1100, "anon_kb": 1000, "file_kb": 50},
+                        {"hwm_kb": 5000, "anon_kb": 3000, "file_kb": 2000},
+                        {"hwm_kb": 6000, "anon_kb": 2000, "file_kb": 4000}])
         memory = {}
 
         def wait4(pid, options):
@@ -361,20 +364,23 @@ class MeasuredRunTests(Base):
             stack.enter_context(mock.patch.object(tools, "_sample_memory", functools.partial(
                 tools._sample_memory, interval=0.05)))
             peak = tools._run_measured(["grype"], {}, 60, tools.MATCH_WHAT, memory=memory)
-        self.assertEqual(peak, 123456)
-        self.assertEqual(memory, {"anon_kb": 3000, "file_kb": 4000})
+        # The peak is the scanner's own high-water mark, never wait4's ru_maxrss (123456 here), which carries the
+        # parent's high-water mark through fork and exec.
+        self.assertEqual(peak, 6000)
+        self.assertEqual(memory, {"hwm_kb": 6000, "anon_kb": 3000, "file_kb": 4000})
 
     def test_status_fields_are_read_from_proc(self):
         path = os.path.join(WORK, "status")
-        write(path, "Name:\tgrype\nVmRSS:\t  9000 kB\nRssAnon:\t  7000 kB\nRssFile:\t  1900 kB\nRssShmem:\t 0 kB\n")
+        write(path, "Name:\tgrype\nVmHWM:\t  9500 kB\nVmRSS:\t  9000 kB\nRssAnon:\t  7000 kB\nRssFile:\t  1900 kB\n"
+                    "RssShmem:\t 0 kB\n")
         with mock.patch.object(tools, "PROC_STATUS", path):  # no braces in the path, so format(pid) leaves it as it is
-            self.assertEqual(tools._status_kb(1), (7000, 1900))
+            self.assertEqual(tools._status_kb(1), {"hwm_kb": 9500, "anon_kb": 7000, "file_kb": 1900})
         with mock.patch.object(tools, "PROC_STATUS", os.path.join(WORK, "missing-{}")):
             self.assertIsNone(tools._status_kb(1))
 
     def test_a_peak_of_zero_is_none(self):
-        self.rusage = types.SimpleNamespace(ru_maxrss=0)
-        self.assertIsNone(self.run_it(FakeProc(0)))
+        with mock.patch.object(tools, "_status_kb", return_value={"hwm_kb": 0}):
+            self.assertIsNone(self.run_it(FakeProc(0)))
 
     def test_signal_9_is_the_out_of_memory_message(self):
         self.assertEqual(self.error_of(FakeProc(-9)).public, tools.OUT_OF_MEMORY)
@@ -464,11 +470,11 @@ class ScanJobStatsTests(Base):
 
     def test_the_message_separates_the_scanners_own_memory_from_the_database_pages(self):
         _, message, _, outputs = self.run_scan(
-            {"peak_mb": 3573, "own_mb": 900, "file_mb": 2800, "seconds": 108, "matches": 1}, {"unchanged": True})
+            {"peak_mb": 343, "own_mb": 289, "file_mb": 54, "seconds": 50, "matches": 1}, {"unchanged": True})
         self.assertTrue(message.endswith(
-            " The match took 108 s and up to 900 MB of its own memory (3573 MB counting the database pages it read)."),
-            message)
-        self.assertEqual((outputs["match_own_mb"], outputs["match_file_mb"]), (900, 2800))
+            " The match took 50 s and up to 343 MB of memory (289 MB of it the scanner's own, 54 MB database file "
+            "pages)."), message)
+        self.assertEqual((outputs["match_own_mb"], outputs["match_file_mb"]), (289, 54))
 
     def test_the_memory_clause_is_left_out_when_the_peak_is_unknown(self):
         _, message, _, outputs = self.run_scan({"peak_mb": None, "seconds": 9, "matches": 1}, {"unchanged": False})

@@ -451,46 +451,51 @@ def _service_identity():
 PROC_STATUS = "/proc/{}/status"
 
 
+# The /proc/<pid>/status fields the match is sampled for (kilobytes), see proc(5): VmHWM is the process's own
+# resident high-water mark, RssAnon the memory it allocated itself, RssFile the file pages it has mapped (the
+# kernel can drop those and read them again).
+_STATUS_FIELDS = {"VmHWM": "hwm_kb", "RssAnon": "anon_kb", "RssFile": "file_kb"}
+
+
 def _status_kb(pid):
-    """(RssAnon, RssFile) in kilobytes from /proc/<pid>/status, or None when it cannot be read (not Linux, or
-    the process is gone). RssAnon is memory the process allocated itself; RssFile is file pages it has mapped,
-    such as a database file, which the kernel can drop and re-read. See proc(5), /proc/pid/status."""
+    """{"hwm_kb", "anon_kb", "file_kb"} from /proc/<pid>/status, or None when it cannot be read (not Linux, or
+    the process is gone)."""
+    fields = {}
     try:
         with open(PROC_STATUS.format(pid), encoding="ascii", errors="replace") as handle:
-            fields = {}
             for line in handle:
                 name, _, rest = line.partition(":")
-                if name in ("RssAnon", "RssFile"):
-                    fields[name] = int(rest.split()[0])
+                if name in _STATUS_FIELDS:
+                    fields[_STATUS_FIELDS[name]] = int(rest.split()[0])
     except (OSError, ValueError, IndexError):
         return None
-    if "RssAnon" not in fields:
-        return None
-    return fields["RssAnon"], fields.get("RssFile", 0)
+    return fields or None
 
 
 def _sample_memory(pid, done, memory, interval=0.5):
-    """Until done is set, keep the largest RssAnon and RssFile of pid in memory["anon_kb"] / memory["file_kb"]."""
+    """Until done is set, keep in memory the largest value of each _status_kb field of pid."""
     while not done.is_set():
         sample = _status_kb(pid)
-        if sample is not None:
-            memory["anon_kb"] = max(memory.get("anon_kb") or 0, sample[0])
-            memory["file_kb"] = max(memory.get("file_kb") or 0, sample[1])
+        for key, value in (sample or {}).items():
+            memory[key] = max(memory.get(key) or 0, value)
         done.wait(interval)
 
 
 def _run_measured(argv, env, timeout, what, stdout=None, memory=None):
-    """_run for the match, and returns the child's peak memory: the maximum resident set size os.wait4 reports
-    (ru_maxrss, kilobytes on Linux; https://docs.python.org/3/library/os.html#os.wait4), or None when it
-    could not be read. That peak counts file pages the scanner has mapped too, so when memory is a dict the
-    run is also sampled twice a second and memory gets "anon_kb" (the largest RssAnon seen: the scanner's own
-    memory) and "file_kb" (the largest RssFile seen). Same identity, signal and timeout handling as _run.
-    stderr goes to a work file, not a pipe, so a chatty scanner cannot block on a full pipe. Raises ToolError."""
+    """_run for the match, and returns the scanner's peak memory in kilobytes, or None when it could not be
+    read: its resident high-water mark (VmHWM), sampled from /proc/<pid>/status twice a second while it runs.
+    When memory is a dict it also gets "hwm_kb", "anon_kb" (the largest RssAnon seen: memory the scanner
+    allocated itself) and "file_kb" (the largest RssFile seen: file pages it mapped). wait4's ru_maxrss is not
+    used: Linux keeps the parent's high-water mark through fork and exec, so it reports the CloudBolt job
+    process (gigabytes), not the scanner (proc(5); getrusage(2), ru_maxrss). Same identity, signal and timeout
+    handling as _run. stderr goes to a work file, not a pipe, so a chatty scanner cannot block on a full pipe.
+    Raises ToolError."""
     identity = _service_identity()
     err_fd, err_path = tempfile.mkstemp(dir=store.WORK_DIR, prefix="grype-", suffix=".err")
     timed_out = []
     holder = []
     sampled = threading.Event()
+    memory = memory if memory is not None else {}
 
     def stop():
         timed_out.append(True)
@@ -514,16 +519,12 @@ def _run_measured(argv, env, timeout, what, stdout=None, memory=None):
             holder.append(proc)
             timer = threading.Timer(timeout, stop)
             timer.start()
-            sampler = None
-            if memory is not None:
-                sampler = threading.Thread(target=_sample_memory, args=(proc.pid, sampled, memory), daemon=True)
-                sampler.start()
-            peak_kb = None
+            sampler = threading.Thread(target=_sample_memory, args=(proc.pid, sampled, memory), daemon=True)
+            sampler.start()
             try:
                 try:
-                    _, status, usage = os.wait4(proc.pid, 0)
+                    _, status, _usage = os.wait4(proc.pid, 0)
                     sampled.set()  # first, so no sample is taken of a pid that is free again
-                    peak_kb = int(usage.ru_maxrss) or None
                     # Popen must not wait for the process again: it is already reaped.
                     proc.returncode = os.waitstatus_to_exitcode(status)
                 except ChildProcessError:
@@ -532,8 +533,7 @@ def _run_measured(argv, env, timeout, what, stdout=None, memory=None):
             finally:
                 sampled.set()
                 timer.cancel()
-                if sampler is not None:
-                    sampler.join(2)
+                sampler.join(2)
         if timed_out and proc.returncode == -9:
             raise ToolError("{} took longer than {} minutes and was stopped.".format(what, max(timeout // 60, 1)),
                             "timeout after {}s: {}".format(timeout, " ".join(argv[:3])))
@@ -545,7 +545,7 @@ def _run_measured(argv, env, timeout, what, stdout=None, memory=None):
         except OSError:
             err = ""
         _check_exit(proc.returncode, err, what)
-        return peak_kb
+        return memory.get("hwm_kb") or None
     finally:
         try:
             os.unlink(err_path)
