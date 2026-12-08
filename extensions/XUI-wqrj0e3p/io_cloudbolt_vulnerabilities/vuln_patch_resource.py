@@ -6,19 +6,20 @@ resource, then starts the plugin from vuln_hooks.py (vuln_resource_patch_job.py)
 CloudBolt itself starts the same plugin when a person chooses the Install Updates on All Servers resource action; the
 dialog's "Restart if needed" input reaches run_resource_patch as the keyword restart_if_needed.
 
-run_resource_patch() runs inside that job, as the job's owner. It handles the resource's own servers one at a time,
-in the order of the resource scan (hostname, then id), and sends each one through vuln_patch._patch_one, so every
-rule of the server action holds here too: the per-server start lock, the Unassigned rule, the time limits. On top of
-that it:
+run_resource_patch() runs inside that job, as the job's owner. It checks the resource's own servers in the order of
+the resource scan (hostname, then id) and updates the ones that pass several at a time, with the engine of the bulk
+run (vuln_patch._run_parallel, limited by "Servers updated at the same time"). Each goes through
+vuln_patch._patch_one, so every rule of the server action holds here too: the per-server start lock, the Unassigned
+rule, the time limits. On top of that it:
   1. refuses to start while another run holds the resource (the same marker file as the resource scan, kind
      "patch"), writes that marker, and always clears it at the end;
-  2. checks every server again, just before it starts, as the job's owner read fresh: still in the resource, not
+  2. checks every server again, at the start of the run, as the job's owner read fresh: still in the resource, not
      in an Unassigned group, the owner may view it and may run the Install Updates server action on it, and
      vuln_patch.eligibility() passes. A server that fails a check is skipped with a reason and the run goes on;
-  3. stops at the first server whose update fails: the servers after it are not attempted and are reported as
-     skipped. A server that needs a restart, one with no updates to install and a warning are not failures;
+  3. goes on past a server whose update fails; the others finish. As in the bulk run, any failed server makes the
+     job a failure. A server that needs a restart, one with no updates to install and a warning are not failures;
   4. starts no server whose worst case would not end before CloudBolt's 8 hour cancel (vuln_patch.JOB_LIMIT_S), and
-     none once the job was asked to stop;
+     none once the job was asked to stop (such a server is skipped with the reason);
   5. writes the last-run record of the resource (store.set_resource_patch) at the end, also on a cancel.
 The resource action's own permission says nothing about the servers, so step 2 is what keeps this action from
 granting more than the server action does.
@@ -34,7 +35,8 @@ logger = ThreadLogger(__name__)
 MESSAGE_LEN = 300
 ALREADY_RUNNING = "Job {} is already running on this resource."
 ACTION_OFF = "The Install Updates on All Servers action is switched off."
-IN_FLIGHT = ("The job was canceled while this server was updating. The update on the server may still finish.")
+CANCELED_MID_RUN = ("the job was canceled before this server's result was recorded; its update may have started or "
+                   "finished there")
 NO_RESOURCE = "This job needs exactly one resource."
 NO_OWNER = ("This job has no owner, so nothing was updated. Start it again from the resource's Actions menu.")
 NOTHING_UPDATED = "No server could be updated."
@@ -152,10 +154,8 @@ class _Run:
         self.requested_by = vuln_jobs._requested_by(owner)
         self.order = []
         self.hosts = {}
-        self.current = None
         self.results = {}
         self.lines = []
-        self.stopped_at = None
         self.status = "warning"
         self.message = "The job was canceled before it finished."
         self.done = False
@@ -179,7 +179,7 @@ class _Run:
         self.lines.append("{}: skipped, {}.".format(self.results[server_id]["hostname"], why))
 
     def close(self):
-        """Every server that got no result is reported as not attempted (a cancel ended the loop)."""
+        """Every server that got no result is reported as not attempted (an error or a cancel ended the run)."""
         for server_id in self.order:
             if server_id not in self.results:
                 self.skip(server_id, "not attempted, the job was canceled")
@@ -187,7 +187,7 @@ class _Run:
     def outputs(self):
         results = {str(server_id): self.results[server_id] for server_id in self.order if server_id in self.results}
         return {"resource_id": self.resource_id, "order": list(self.order), "servers": results,
-                "counts": self.counts(), "stopped_at": self.stopped_at}
+                "counts": self.counts()}
 
     def record(self):
         return {
@@ -298,8 +298,6 @@ def _execute(job, resource, owner, run):
                + vuln_patch.RESCAN_MARGIN_MIN) * 60
     began = vuln_patch._clock()
     state = {"profile": owner, "revoked": False}
-    total = len(run.order)
-    why_not = ""
 
     def check(server):
         """"" when the server may be updated now, else a reason code. Read fresh just now: the request that
@@ -325,75 +323,69 @@ def _execute(job, resource, owner, run):
             return "no_permission"
         return vuln_patch.eligibility(server, problems)
 
+    # Every server is checked first, in the job's thread, in resource order; the ones that pass are updated together.
+    targets = []
+    for server_id in run.order:
+        try:
+            server = vuln_fleet._fetch_for_scan(server_id)
+            if server is None:
+                run.skip(server_id, vuln_fleet.REASONS["gone"])
+                continue
+            code = check(server)
+        except Exception as exc:
+            logger.exception("Vulnerabilities: could not check server %s", server_id)
+            run.skip(server_id, "it could not be checked: {}".format(vuln_jobs.clean(str(exc), 200)))
+            continue
+        if code:
+            run.skip(server_id, SKIP_TEXT.get(code) or vuln_fleet.REASONS.get(code, code))
+            continue
+        targets.append(server)
+    stopped = out_of_time = False
+    finished = []
     try:
-        for position, server_id in enumerate(run.order):
-            if not why_not:
-                if vuln_fleet._cancelled(job):
-                    why_not = "not started, the job was canceled"
-                elif vuln_patch._clock() - began + worst_s > vuln_patch.JOB_LIMIT_S:
-                    why_not = ("not started, one more update could take up to {} and the job has to end "
-                               "before CloudBolt's 8 hour limit".format(vuln_patch._minutes_text(worst_s // 60)))
-            if why_not:
-                run.skip(server_id, why_not)
-                continue
-            try:
-                server = vuln_fleet._fetch_for_scan(server_id)
-                if server is None:
-                    run.skip(server_id, vuln_fleet.REASONS["gone"])
-                    continue
-                code = check(server)
-            except Exception as exc:
-                logger.exception("Vulnerabilities: could not check server %s", server_id)
-                run.skip(server_id, "it could not be checked: {}".format(vuln_jobs.clean(str(exc), 200)))
-                continue
-            name = run.name(server_id)
-            if code:
-                run.skip(server_id, SKIP_TEXT.get(code) or vuln_fleet.REASONS.get(code, code))
-                continue
-            vuln_fleet._progress(job, "Server {} of {}: {}".format(position + 1, total, name), position, total)
-            run.current = server_id
-            try:
-                done = vuln_patch._patch_one(job, server, run.restart, cfg)
-            except vuln_patch.PatchFailed as exc:
-                # The server was not touched: skipped, and the run goes on.
-                run.current = None
-                run.skip(server_id, "the update could not start: {}".format(vuln_jobs.clean(str(exc), 200)))
-                continue
-            except Exception as exc:
-                logger.exception("Vulnerabilities: the update of server %s failed", server_id)
-                done = {"status": "failed", "message": "The update failed: {}".format(vuln_jobs.clean(str(exc), 200)),
-                        "warning": True}
-            run.current = None
-            status = done["status"]
-            message = vuln_patch._sentence(name, done) if status != "failed" else done["message"]
-            if status == "failed":
-                run.add(server_id, "failed", done["message"])
-                run.lines.append("{}: failed. {}".format(name, done["message"]))
-                run.stopped_at = server_id
-                why_not = "not attempted, {} failed".format(name)
-            elif status == "restart_pending":
-                run.add(server_id, "restart_pending", message)
-                run.lines.append(message)
+        if targets:
+            parallel = vuln_patch._parallel(cfg)
+            # The same engine as the bulk run: up to "Servers updated at the same time" servers at once, a failed
+            # server does not stop the others, and cancel and the time limit are looked at before each server starts.
+            if parallel > 1 and len(targets) > 1:
+                finished, stopped, out_of_time = vuln_patch._run_parallel(job, targets, run.restart, cfg, parallel,
+                                                                          began, worst_s)
             else:
-                # "updated" and "no_updates": neither is a failure or a skip.
-                run.add(server_id, "no_updates" if status == "no_updates" else "updated", message)
-                run.lines.append(message)
-            if done.get("warning") and status != "failed":
-                state["warned"] = True
+                finished, stopped, out_of_time = vuln_patch._run_serial(job, targets, run.restart, cfg, began,
+                                                                        worst_s)
     except BaseException:
-        # A cancel (CancelJobException) ends the loop here; _patch_one's own finally cleared the server's marker.
-        # The server being updated is neither done nor untouched: its update may still finish on the server.
-        if run.current is not None and run.current not in run.results:
-            run.add(run.current, "failed", IN_FLIGHT)
-            run.lines.append("{}: {}".format(run.name(run.current), IN_FLIGHT))
+        # A cancel (CancelJobException) ends the run here; each server's own cleanup cleared its marker. A server
+        # that had started may still finish its update on the guest, so none is reported as untouched.
+        for server in targets:
+            if server.id not in run.results:
+                run.skip(server.id, CANCELED_MID_RUN)
         vuln_fleet._progress(job, vuln_patch.GUEST_KEEPS_RUNNING)
         raise
-    return _finish(run, state.get("warned", False))
+    warned = False
+    for server, done in zip(targets, finished):
+        if done is None:
+            if stopped:
+                run.skip(server.id, "not started, the job was canceled")
+            else:
+                run.skip(server.id, "not started, one more update could take up to {} and the job has to end "
+                                    "before CloudBolt's 8 hour limit".format(vuln_patch._minutes_text(worst_s // 60)))
+            continue
+        status = done["status"]
+        name = run.name(server.id)
+        if status == "failed":
+            run.add(server.id, "failed", done["message"])
+            run.lines.append("{}: failed. {}".format(name, done["message"]))
+            continue
+        message = vuln_patch._sentence(name, done)
+        run.add(server.id, status if status in ("no_updates", "restart_pending") else "updated", message)
+        run.lines.append(message)
+        warned = warned or bool(done.get("warning"))
+    return _finish(run, warned)
 
 
 def _finish(run, warned):
-    """The verdict, as run_patch ends: FAILURE when a server failed and nothing was updated, or when nothing was
-    attempted; WARNING for a failure after other servers were updated, a restart pending, a warning or a skip."""
+    """The verdict, by the rule vuln_patch.run_patch uses: FAILURE when any server failed, or when nothing was
+    attempted; WARNING for a restart pending, a warning or a skip; else SUCCESS."""
     counts = run.counts()
     ok = counts["updated"] + counts["no_updates"] + counts["restart_pending"]
     attempted = ok + counts["failed"]
@@ -411,10 +403,11 @@ def _finish(run, warned):
     message = ("; ".join(parts) or "nothing was updated").capitalize() + "."
     problem = ""
     if counts["failed"]:
-        item = run.results[run.stopped_at]
-        problem = "{} failed: {}".format(item["hostname"], item["message"])
-        if counts["skipped"]:
-            problem += " The run stopped there; the servers after it were not attempted."
+        failed = [run.results[server_id] for server_id in run.order
+                  if server_id in run.results and run.results[server_id]["status"] == "failed"]
+        first = failed[0]
+        problem = "{} failed: {}".format(first["hostname"], first["message"]) if len(failed) == 1 else (
+            "{} servers failed. First failure ({}): {}".format(len(failed), first["hostname"], first["message"]))
     if not attempted:
         problem = NOTHING_UPDATED
     if counts["failed"]:

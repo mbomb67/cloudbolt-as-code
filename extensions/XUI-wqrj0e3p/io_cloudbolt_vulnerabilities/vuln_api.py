@@ -27,9 +27,9 @@ start_scan returns at once. With parent_job the scan is a sub-job of that job: s
 
     ok, reason = eligible(server)   (True, "") or (False, one sentence why not)
 
-install_updates_on_resource installs the updates on every server of one resource, one server at a time, and stops at the
-first server that fails. Its status is "completed", "restart_pending" (nothing failed, at least one server still needs a
-restart), "failed", "refused" or "timeout".
+install_updates_on_resource installs the updates on every server of one resource, several servers at a time (the setting
+"Servers updated at the same time"), and goes on past a server that fails. Its status is "completed",
+"restart_pending" (nothing failed, at least one server still needs a restart), "failed", "refused" or "timeout".
 
 eligible says whether content may scan a server now: it is not historical, is not in an Unassigned group, has a
 script channel, gets the tab under the "Show the tab on" setting, and the scanner is set up.
@@ -154,15 +154,15 @@ def install_updates(server, owner, restart_if_needed=True, timeout=None, parent_
 
 
 def install_updates_on_resource(resource, owner, restart_if_needed=True, timeout=None, parent_job=None):
-    """Install the updates on every server of one resource, one server at a time, and wait for the job to end.
+    """Install the updates on every server of one resource, several servers at a time, and wait for the job to end.
     owner is the UserProfile the job belongs to (a plug-in passes job.owner). timeout is in seconds; the default is
     the worst case of one server (update, restart wait and rescan limits of the settings) times the servers the
     owner may update now, at most 7.5 hours.
 
     This does no permission check of its own before it starts: the caller is content an administrator put in
     place. The job still checks every server as owner (the Install Updates server action must be permitted for
-    that user on it, and the server must be eligible), skips what fails the checks with a reason, and stops at
-    the first server whose update fails. The patching setting is enforced by the job. The result is the usual
+    that user on it, and the server must be eligible), skips what fails the checks with a reason, and goes
+    on past a server whose update fails. The patching setting is enforced by the job. The result is the usual
     dict plus counts, from the resource's last update record: {"updated", "restart_pending", "failed", "skipped"}.
     Status "completed" does not mean every server was updated: the caller must read counts (updated, no_updates,
     restart_pending, failed, skipped) to see what happened to each server.

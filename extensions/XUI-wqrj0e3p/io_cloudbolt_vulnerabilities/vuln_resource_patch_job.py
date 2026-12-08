@@ -3,7 +3,7 @@ Vulnerability Install Updates on All Servers
 
 The Vulnerabilities UI extension registers this file as a CloudBolt plugin and shows it as the Install Updates on All
 Servers resource action when an administrator turns on the patching setting. It installs the updates on each of the
-resource's own servers, one at a time, as the person who chose the action, and stops at the first server whose update
+resource's own servers, several at a time, as the person who chose the action, and goes on past a server whose update
 fails. The work itself lives in the extension (vuln_patch_resource.py). This file reloads the extension's modules, so
 a job picks up an extension update without a job engine restart, and hands over. Syncing the extension replaces this
 file; do not edit it on the appliance.

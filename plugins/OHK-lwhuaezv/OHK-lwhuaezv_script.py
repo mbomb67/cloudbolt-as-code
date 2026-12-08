@@ -19,7 +19,7 @@ def run(job, resource=None, **kwargs):
         return "FAILURE", "", str(error)
 
     script = (
-        tiers.ENABLE_PACKAGE_REPOS
+        tiers.enable_package_repos()
         + "sudo dnf -y install httpd mod_ssl\n"
         # Lets httpd open the connection to the server it proxies to.
         + "sudo setsebool -P httpd_can_network_connect 1\n"
