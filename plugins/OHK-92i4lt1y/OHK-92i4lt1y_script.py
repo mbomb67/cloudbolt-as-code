@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS `{DATABASE}`.entries (
 FLUSH PRIVILEGES;
 """
     script = (
-        tiers.ENABLE_PACKAGE_REPOS
+        tiers.enable_package_repos()
         + "sudo dnf -y install mariadb-server\n"
         + tiers.write_file("/etc/my.cnf.d/zz-listen.cnf", "[mysqld]\nbind-address=0.0.0.0\n")
         + "sudo systemctl enable mariadb\n"
