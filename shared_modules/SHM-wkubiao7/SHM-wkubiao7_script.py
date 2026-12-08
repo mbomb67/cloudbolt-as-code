@@ -33,6 +33,10 @@ HANDSHAKE_TIMEOUT_SECONDS = 30
 # cloud-init can switch password logins on a little after sshd starts.
 LOGIN_KIND_GRACE_SECONDS = 120
 SCRIPT_TIMEOUT_SECONDS = 600
+# How long to wait for a VM that is starting or has just restarted to report its address.
+ADDRESS_WAIT_SECONDS = 180
+ADDRESS_POLL_SECONDS = 5
+STARTING_PHASES = ("Pending", "Scheduling", "Scheduled")
 
 
 class TunnelError(Exception):
@@ -55,40 +59,56 @@ def check_port_forward_target(client, namespace, name):
     network makes the handshake hang instead of failing.
     https://github.com/kubevirt/kubevirt/blob/release-1.6/pkg/virt-api/rest/dialers.go
     https://kubevirt.io/user-guide/user_workloads/accessing_virtual_machines/
+
+    A VM that is starting, or that has just restarted, can be without an address for a while: right
+    after a restart the VMI can list its interfaces again before their addresses. Both are waited
+    out, re-reading the VMI, for up to ADDRESS_WAIT_SECONDS.
     """
-    try:
-        vmi = client.send_request(
-            "GET", f"/apis/kubevirt.io/v1/namespaces/{namespace}/virtualmachineinstances/{name}"
-        )
-    except NotFoundException:
-        raise TunnelError(f"{name} is not running in namespace {namespace}, so there is nothing to connect to.")
+    deadline = time.time() + ADDRESS_WAIT_SECONDS
+    reported = False
+    while True:
+        try:
+            vmi = client.send_request(
+                "GET", f"/apis/kubevirt.io/v1/namespaces/{namespace}/virtualmachineinstances/{name}"
+            )
+        except NotFoundException:
+            raise TunnelError(f"{name} is not running in namespace {namespace}, so there is nothing to connect to.")
 
-    phase = vmi.get("status", {}).get("phase")
-    if phase != "Running":
-        raise TunnelError(f"{name} is in phase {phase}; the API tunnel needs a running VM.")
+        phase = vmi.get("status", {}).get("phase")
+        if phase in STARTING_PHASES:
+            reason = f"{name} is starting (phase {phase})"
+        elif phase != "Running":
+            raise TunnelError(f"{name} is in phase {phase}; the API tunnel needs a running VM.")
+        else:
+            networks = vmi.get("spec", {}).get("networks", [])
+            pod_network = next((network["name"] for network in networks if "pod" in network), None)
+            if not pod_network:
+                attached = ", ".join(
+                    network.get("multus", {}).get("networkName", network["name"]) for network in networks
+                )
+                raise TunnelUnsupported(
+                    f"{name} has no pod network interface (it is attached to: {attached or 'no network'}). "
+                    "KubeVirt port-forward reaches a VM only through the pod network, so add a pod network "
+                    "(masquerade) NIC as the VM's first interface."
+                )
 
-    networks = vmi.get("spec", {}).get("networks", [])
-    pod_network = next((network["name"] for network in networks if "pod" in network), None)
-    if not pod_network:
-        attached = ", ".join(
-            network.get("multus", {}).get("networkName", network["name"]) for network in networks
-        )
-        raise TunnelUnsupported(
-            f"{name} has no pod network interface (it is attached to: {attached or 'no network'}). "
-            "KubeVirt port-forward reaches a VM only through the pod network, so add a pod network "
-            "(masquerade) NIC as the VM's first interface."
-        )
+            interfaces = vmi.get("status", {}).get("interfaces", [])
+            if interfaces and interfaces[0].get("ipAddress"):
+                if interfaces[0].get("name") != pod_network:
+                    raise TunnelUnsupported(
+                        f"The first interface of {name} is {interfaces[0].get('name')}, not its pod network "
+                        f"interface {pod_network}. KubeVirt port-forward dials the first interface, so the pod "
+                        "network NIC must come first."
+                    )
+                return interfaces[0]["ipAddress"]
+            reason = f"{name} has not reported an IP address on its first interface yet"
 
-    interfaces = vmi.get("status", {}).get("interfaces", [])
-    if not interfaces or not interfaces[0].get("ipAddress"):
-        raise TunnelError(f"{name} has not reported an IP address on its first interface yet.")
-    if interfaces[0].get("name") != pod_network:
-        raise TunnelUnsupported(
-            f"The first interface of {name} is {interfaces[0].get('name')}, not its pod network "
-            f"interface {pod_network}. KubeVirt port-forward dials the first interface, so the pod "
-            "network NIC must come first."
-        )
-    return interfaces[0]["ipAddress"]
+        if time.time() + ADDRESS_POLL_SECONDS > deadline:
+            raise TunnelError(f"{reason}, after waiting {ADDRESS_WAIT_SECONDS} seconds.")
+        if not reported:
+            set_progress(f"Waiting for {name} to report its IP address: {reason}")
+            reported = True
+        time.sleep(ADDRESS_POLL_SECONDS)
 
 
 class ApiTunnel:
