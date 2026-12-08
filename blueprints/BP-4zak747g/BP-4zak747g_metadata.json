@@ -1,0 +1,112 @@
+{
+    "any_group_can_deploy": true,
+    "auto_historical_resources": false,
+    "deployment_items": [
+        {
+            "action_name": "Create Notebook Workspace",
+            "continue_on_failure": false,
+            "dependencies": {
+                "hook": "plugins/OHK-4e9u85zs"
+            },
+            "deploy_seq": 1,
+            "description": "Creates your hub user if needed and starts a named workspace at the chosen size.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-l7m501ou",
+            "name": "Create Notebook Workspace",
+            "parameter_defaults": [],
+            "rate": null,
+            "run_on_scale_up": true,
+            "show_on_order_form": true,
+            "tier_type": "plugin"
+        }
+    ],
+    "deployment_permissions": [],
+    "description": "Gives a user a named JupyterHub workspace with its own persistent disk at a chosen size, which they can share with members of their group.",
+    "discovery_plugin": {
+        "dependencies": {
+            "hook": "plugins/OHK-3s2vm6ot"
+        },
+        "href": "/api/v3/cmp/actions/OHK-3s2vm6ot/",
+        "title": "Discover Notebook Workspaces"
+    },
+    "favorited": false,
+    "icon": "notebook_workspace_bp_logo.png",
+    "id": "BP-4zak747g",
+    "is_orderable": true,
+    "last_updated": "2026-12-02",
+    "management_actions": [
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-giabsvam"
+            },
+            "enabled": true,
+            "label": "Add Collaborator"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-xis76lrw"
+            },
+            "enabled": true,
+            "label": "Remove Collaborator"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-fw0i0xk4"
+            },
+            "enabled": true,
+            "label": "Change Workspace Size"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-zs56hs8m"
+            },
+            "enabled": true,
+            "label": "Start Workspace"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-e87e6021"
+            },
+            "enabled": true,
+            "label": "Stop Workspace"
+        }
+    ],
+    "metadata_version": "2026.1.0",
+    "name": "Notebook Workspace",
+    "parameters": [],
+    "resource_name_template": null,
+    "resource_type": {
+        "categories": [],
+        "description": null,
+        "icon": "fas fa-book",
+        "id": "RT-l328k9cj",
+        "internal_only": false,
+        "label": "Notebook Workspace",
+        "lifecycle": "ACTIVE",
+        "list_view_columns": [],
+        "name": "notebook_workspace",
+        "plural_label": "Notebook Workspaces"
+    },
+    "sequence": 0,
+    "show_recipient_field_on_order_form": false,
+    "teardown_items": [
+        {
+            "action_name": "Retire Notebook Workspace",
+            "continue_on_failure": false,
+            "dependencies": {
+                "hook": "plugins/OHK-3io1n6pg"
+            },
+            "deploy_seq": -1,
+            "description": "Removes the workspace and its disk from the hub.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-ilhs9eh5",
+            "name": "Retire Notebook Workspace",
+            "rate": null,
+            "run_on_scale_up": false,
+            "show_on_order_form": false,
+            "tier_type": "teardown_plugin"
+        }
+    ]
+}

@@ -31,6 +31,7 @@ Orderable resources. Each folder has a README with contents, prerequisites, and 
 | Migrate Aria Automation Deployments to Resources | [BP-zq0csldu](BP-zq0csldu/README.md) | Migrates the deployments of one Aria Automation cloud template into CloudBolt resources under the matching blueprint, with owners, groups, environments, and custom properties. |
 | Migrate Aria Automation Projects to Groups | [BP-s2fsbkpo](BP-s2fsbkpo/README.md) | Migrates Aria Automation projects to CloudBolt groups with their AD group role assignments and custom properties. |
 | NGINX Web Application | [BP-anonytrx](BP-anonytrx/README.md) | Deploys an Oracle Linux 8 server and installs an NGINX web application. |
+| Notebook Workspace | [BP-4zak747g](BP-4zak747g/README.md) | Gives a user a named JupyterHub workspace with its own persistent disk at a chosen size, which they can share with members of their group. |
 | OpenShift Project Landing Zone | [BP-tikkhf2y](BP-tikkhf2y/README.md) | Creates a governed OpenShift project with quota, limits, and network isolation, and entitles the ordering group to deploy into it. |
 | Oracle Linux Server with Data Disks | [BP-rgdg9gho](BP-rgdg9gho/README.md) | Deploys an Oracle Linux VM with an order-time list of data disks, attaching each one and then matching it inside the guest by serial number or SCSI address to create an LVM volume, format it XFS, and mount it. |
 | Postgres Database | [BP-b91c5f90](BP-b91c5f90/README.md) | Deploys an Oracle Linux 8 server with PostgreSQL, one database, and its owning role. |

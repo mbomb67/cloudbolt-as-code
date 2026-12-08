@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-sihzp1eu"
+        ]
+    },
+    "description": "Removes the workspace and its storage from the hub, deletes hub users CloudBolt created that have nothing left, and confirms the storage is gone.",
+    "id": "OHK-3io1n6pg",
+    "max_retries": 0,
+    "name": "Retire Notebook Workspace",
+    "resource_technologies": [],
+    "script_filename": "OHK-3io1n6pg_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

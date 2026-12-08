@@ -1,0 +1,14 @@
+{
+    "contents": [
+        "blueprints/BP-4zak747g",
+        "extensions/XUI-44erx791",
+        "resource_actions/RSA-1ccrpg7a"
+    ],
+    "description": "Notebook workspaces on JupyterHub: the Notebook Workspace blueprint with its collaborator, size, start and stop actions, the Workspace tab, and the Manage JupyterHub action that installs a hub on an EKS cluster.",
+    "id": "PKG-83dtzu5j",
+    "last_updated": "2026-12-02",
+    "metadata_version": "2026.1.0",
+    "minimum_version_required": "",
+    "name": "Notebook Workspaces",
+    "version": "1.0.0"
+}

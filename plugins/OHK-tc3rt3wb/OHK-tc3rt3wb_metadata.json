@@ -1,0 +1,40 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "A member of your group who may open this workspace after signing in to the hub.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-dorqfz1y",
+            "label": "Collaborator",
+            "name": "notebook_collaborator",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "notebook_collaborator"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-sihzp1eu"
+        ]
+    },
+    "description": "Shares the workspace with a member of the owning group, creating their hub user when needed.",
+    "id": "OHK-tc3rt3wb",
+    "max_retries": 0,
+    "name": "Add Notebook Collaborator",
+    "resource_technologies": [],
+    "script_filename": "OHK-tc3rt3wb_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

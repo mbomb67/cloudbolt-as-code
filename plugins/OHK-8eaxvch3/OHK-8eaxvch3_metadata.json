@@ -1,0 +1,18 @@
+{
+    "action_inputs": [],
+    "action_inputs_sequence": [],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-sihzp1eu"
+        ]
+    },
+    "description": "Starts a stopped workspace with its current size and waits until it is ready.",
+    "id": "OHK-8eaxvch3",
+    "max_retries": 0,
+    "name": "Start Notebook Workspace",
+    "resource_technologies": [],
+    "script_filename": "OHK-8eaxvch3_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
