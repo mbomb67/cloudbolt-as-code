@@ -20,6 +20,8 @@ Schedule: `0,15,30,45 * * * *` (every 15 minutes). `allow_parallel_jobs` is fals
 - Off saves each running node group's minimum and desired size, then sets both to 0 (maximum unchanged). Node groups already at 0 are skipped. On restores the saved sizes (desired capped at the current maximum) for node groups now at 0; node groups with nothing saved are left alone.
 - Every due cluster's node group updates are issued first, then one shared wait (8 minutes) covers them all; an update still running is checked again on the next run.
 - State lives in the cluster's `eks_schedule_state`, `eks_schedule_last_applied` and `eks_schedule_saved_sizes` parameters. The stamp is written only after every node group succeeded; a node group with an update in progress is reported and retried.
+- Only clusters whose resource is Active are scheduled; one left in Provision Failed is skipped until it is set back to Active.
+- After an off, AWS cordons and drains the nodes before it terminates them. In testing they were still listed 12 minutes later, so allow about 15 minutes to reach zero nodes.
 - Pods owned by controllers (Deployments, StatefulSets, DaemonSets) come back when the nodes return. Standalone pods and running jobs do not.
 - While nodes are off, the EKS control plane, EBS volumes and load balancers keep billing.
 - The stock Auto-power control resources job only powers servers; this job is the engine for the cluster itself.
