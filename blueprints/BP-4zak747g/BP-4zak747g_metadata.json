@@ -34,6 +34,15 @@
     "icon": "notebook_workspace_bp_logo.png",
     "id": "BP-4zak747g",
     "is_orderable": true,
+    "labels": [
+        {
+            "color": null,
+            "id": "TAG-s1rc4ndw",
+            "image": null,
+            "name": "Data Science",
+            "sequence": 0
+        }
+    ],
     "last_updated": "2026-12-02",
     "management_actions": [
         {

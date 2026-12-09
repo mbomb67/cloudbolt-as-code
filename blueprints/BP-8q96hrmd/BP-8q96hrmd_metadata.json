@@ -64,7 +64,22 @@
     "icon": "ai_rag_sandbox.png",
     "id": "BP-8q96hrmd",
     "is_orderable": true,
-    "labels": [],
+    "labels": [
+        {
+            "color": null,
+            "id": "TAG-s1rc4ndw",
+            "image": null,
+            "name": "Data Science",
+            "sequence": 0
+        },
+        {
+            "color": null,
+            "id": "TAG-fnc6u6x3",
+            "image": null,
+            "name": "AI",
+            "sequence": 0
+        }
+    ],
     "last_updated": "2026-12-02",
     "management_actions": [
         {
