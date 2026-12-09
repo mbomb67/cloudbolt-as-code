@@ -1309,7 +1309,13 @@ def ask(api, question):
     if r.status_code != 200:
         raise ApiError('POST /api/chat/completions -> %s %s' % (r.status_code, r.text[:300]))
     parts, records = [], []
-    for line in r.iter_lines(decode_unicode=True):
+    # Server-sent events are always UTF-8, but requests decodes a text/* reply
+    # that names no charset as ISO-8859-1, which garbles accented and Greek
+    # letters. Split the raw bytes and decode each line as UTF-8.
+    # https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
+    # https://requests.readthedocs.io/en/latest/api/#requests.Response.iter_lines
+    for raw in r.iter_lines():
+        line = raw.decode('utf-8', errors='replace')
         if not line or not line.startswith('data:'):
             continue
         data = line[5:].strip()
