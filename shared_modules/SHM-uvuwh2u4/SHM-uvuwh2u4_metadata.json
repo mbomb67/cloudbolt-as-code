@@ -1,0 +1,12 @@
+{
+    "description": "Turns the Power Schedule chosen on a cluster order form into the new cluster resource's own power schedule, for the Kubernetes cluster blueprints.",
+    "id": "SHM-uvuwh2u4",
+    "label": "Cluster Power Schedule",
+    "max_retries": 0,
+    "module_name": "cluster_power_schedule",
+    "name": "cluster_power_schedule",
+    "resource_technologies": [],
+    "script_filename": "SHM-uvuwh2u4_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

@@ -14,7 +14,7 @@ Every piece of content in this repo, grouped by type. Names and descriptions com
 | [Webhooks](#webhooks) | 7 |
 | [MCP tool actions](#mcp-tool-actions) | 11 |
 | [Plugins](#plugins) | 253 |
-| [Shared modules](#shared-modules) | 37 |
+| [Shared modules](#shared-modules) | 38 |
 | [UI extensions](#ui-extensions) | 21 |
 | [Parameters](#parameters) | 3 |
 | [Runbook workflows](#runbook-workflows) | 2 |
@@ -542,6 +542,7 @@ Reusable Python libraries imported by plugins as `shared_modules.<name>`. A modu
 | `azure_pricing` | [SHM-6gtujb8t](shared_modules/SHM-6gtujb8t/) | Azure VM pricing engine that reads negotiated Price Sheet prices and falls back to the Retail Prices API. | [Azure Price Sheet Refresh](plugins/OHK-bjgpsxoq/), [Azure Resource Manager Rate Hook](plugins/OHK-vg0rmi7i/) |
 | `azure_subscription_helpers` | [SHM-5hjzm9e4](shared_modules/SHM-5hjzm9e4/) | REST helpers for Azure subscription, RBAC, and Policy operations used by the subscription plugins. | [Apply Public-Exposure Policy](plugins/OHK-b2az2bn6/), [Discover Azure Subscriptions](plugins/OHK-av52dzqm/), [Grant Restricted Contributor Access](plugins/OHK-pr8q2szp/), [List Subscription Access](plugins/OHK-ovt0z46j/), [Revoke Restricted Contributor Access](plugins/OHK-myrfeogg/) |
 | `bicep_engine` | [SHM-bbswv27r](shared_modules/SHM-bbswv27r/) | Bicep compiler bootstrap, parameter validation, deployment-stack client, and what-if approval engine. | [Bicep Engine Connectivity Check](plugins/OHK-b21biimg/), [Deploy Bicep Template](plugins/OHK-gqvi9kv4/), [Drift Check](plugins/OHK-9n4wfasa/), [Teardown Bicep Deployment](plugins/OHK-t2gs5caq/), [Update Bicep Deployment](plugins/OHK-9f45ede7/) |
+| `cluster_power_schedule` | [SHM-uvuwh2u4](shared_modules/SHM-uvuwh2u4/README.md) | Turns the Power Schedule chosen on a cluster order form into the new cluster resource's own power schedule, for the Kubernetes cluster blueprints. | [Deploy EKS Cluster](plugins/OHK-u4k6dg46/) |
 | `data_disk_mapping` | [SHM-iobsa4dm](shared_modules/SHM-iobsa4dm/) | Adds data disks to a server through its resource handler and records, per handler (vCenter, Azure, Nutanix AHV), the serial and SCSI address the guest uses to find each disk. | [Attach Data Disks (Linux)](plugins/OHK-sjr9f2hf/), [Attach Data Disks (Windows)](plugins/OHK-1m6n3gq9/), [Attach Data Disks from Disk Map](plugins/OHK-jzkblrv7/) |
 | `disk_map` | [SHM-8qcvbri7](shared_modules/SHM-8qcvbri7/) | Parses and validates a server's disk_map parameter for its operating system and runs the in-guest data disk scripts of the disk map orchestration actions. | [Attach Data Disks from Disk Map](plugins/OHK-jzkblrv7/), [Configure Data Disks from Disk Map (Oracle Linux)](plugins/OHK-9h9vphf5/), [Configure Data Disks from Disk Map (Windows)](plugins/OHK-pdwb3xso/) |
 | `eks_addons` | [SHM-ma9iytan](shared_modules/SHM-ma9iytan/README.md) | Installs the default EKS managed add-ons, reports add-on state, and finds and deletes the EBS volumes a cluster provisioned, for the AWS EKS blueprint. | [Delete Cluster](plugins/OHK-pgbigmd9/), [Install AWS EKS Cluster Add-ons](plugins/OHK-e1h0n9va/), [Install Cluster Add-ons](plugins/OHK-1rzdr7qm/README.md), [Manage JupyterHub](plugins/OHK-wo1bpehb/README.md) |
