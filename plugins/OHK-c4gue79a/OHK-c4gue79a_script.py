@@ -82,7 +82,7 @@ def generate_options_for_instance_type(control_value=None, **kwargs):
     architecture = str(control_value).split("/")[0]
     sizes = INSTANCE_TYPES.get(architecture, [])
     options = [(name, f"{name} ({vcpu} vCPU, {memory} GiB)") for name, vcpu, memory in sizes]
-    return {"options": options, "initial_value": sizes[0][0] if sizes else None, "sort": False}
+    return {"options": options, "initial_value": next((n for n, _, _ in sizes if n == "t3.large"), sizes[0][0] if sizes else None), "sort": False}
 
 
 def run(job, resource=None, **kwargs):

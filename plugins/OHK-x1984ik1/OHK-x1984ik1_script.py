@@ -3,25 +3,20 @@ Day-2 action for the AWS EKS blueprint: change a managed node group's
 minimum, maximum, and desired node counts.
 
 The node group keeps serving while EKS applies the new scaling
-configuration. The job polls the update AWS returns until it reaches a
-terminal status and then refreshes the node group's eks_nodegroup
-sub-resource in CloudBolt when one exists.
+configuration. The shared module's scale_nodegroup (SHM-uj1izdsm) polls the
+update AWS returns until it reaches a terminal status and then refreshes the
+node group's eks_nodegroup sub-resource in CloudBolt when one exists.
 """
-
-import time
 
 from botocore.exceptions import ClientError
 
 from common.methods import set_progress
 from infrastructure.models import Environment
 from resourcehandlers.aws.models import AWSHandler
-from resources.models import Resource
+from shared_modules import eks_nodegroups
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
-
-POLL_SECONDS = 15
-NODEGROUP_RESOURCE_TYPE = "eks_nodegroup"
 
 
 def get_eks_client(resource):
@@ -140,62 +135,19 @@ def run(job, resource, **kwargs):
         f"min {min_size} / desired {desired_size} / max {max_size}"
     )
 
-    # https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
     try:
-        update = client.update_nodegroup_config(
-            clusterName=cluster, nodegroupName=nodegroup_name, scalingConfig=wanted
-        )["update"]
-    except ClientError as err:
-        return "FAILURE", f"EKS refused the scaling change for {nodegroup_name}", str(err)
-
-    # Track the update AWS returned; its status is InProgress, Failed,
-    # Cancelled, or Successful.
-    # https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeUpdate.html
-    while update["status"] == "InProgress":
-        set_progress(
-            f'Node group "{nodegroup_name}" update {update["id"]} is {update["status"]}',
-            increment_tasks=1,
+        scaling = eks_nodegroups.scale_nodegroup(
+            client,
+            resource,
+            cluster,
+            nodegroup_name,
+            min_size,
+            max_size,
+            desired_size,
+            progress=set_progress,
         )
-        time.sleep(POLL_SECONDS)
-        update = client.describe_update(
-            name=cluster, nodegroupName=nodegroup_name, updateId=update["id"]
-        )["update"]
-
-    if update["status"] != "Successful":
-        errors = "; ".join(
-            f"{e.get('errorCode')}: {e.get('errorMessage')}"
-            for e in update.get("errors", [])
-        )
-        return (
-            "FAILURE",
-            f"Node group update finished with status {update['status']}",
-            errors,
-        )
-
-    nodegroup = client.describe_nodegroup(
-        clusterName=cluster, nodegroupName=nodegroup_name
-    )["nodegroup"]
-    scaling = nodegroup.get("scalingConfig", {})
-
-    sub_resource = Resource.objects.filter(
-        parent_resource=resource,
-        resource_type__name=NODEGROUP_RESOURCE_TYPE,
-        name=nodegroup_name,
-        lifecycle="ACTIVE",
-    ).first()
-    if sub_resource is not None:
-        sub_resource.eks_nodegroup_node_min_size = scaling.get("minSize")
-        sub_resource.eks_nodegroup_node_max_size = scaling.get("maxSize")
-        sub_resource.eks_nodegroup_desired_size = scaling.get("desiredSize")
-        sub_resource.eks_nodegroup_resource_status = nodegroup.get("status")
-        sub_resource.save()
-    else:
-        set_progress(
-            f"No eks_nodegroup sub-resource is named {nodegroup_name}; run "
-            "List AWS EKS Nodegroup to create it."
-        )
-
-    logger.info(f"node group {nodegroup_name} on {cluster} scaled to {scaling}")
+    except RuntimeError as err:
+        return "FAILURE", f"Node group {nodegroup_name} was not scaled", str(err)
 
     return (
         "SUCCESS",

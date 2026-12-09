@@ -8,6 +8,7 @@ Plugin behind the Manage JupyterHub action ([RSA-1ccrpg7a](../../resource_action
 | Plugin | OHK-wo1bpehb | Manage JupyterHub |
 | Shared module | SHM-2fd3bhsz | Runs Helm in a Job (`run_helm`, also used for StormForge) |
 | Shared module | SHM-sihzp1eu | Hub client, sizes and profile list |
+| Shared module | SHM-ma9iytan | EKS add-ons: Pod Identity agent, EBS CSI driver, gp3 StorageClass |
 | Shared modules | SHM-sa5yqm9j, SHM-uj1izdsm | AWS access and subnets of the cluster |
 
 ## Notes

@@ -9,7 +9,7 @@ can order workspaces from it. Uninstall removes the hub again.
 Install or upgrade, in order: read what the cluster has (nodes and zones,
 GPUs, EBS CSI driver, StorageClasses, AWS Load Balancer Controller), install
 the EBS CSI driver add-on with EKS Pod Identity when it is missing, create the
-gp3 StorageClass when it is missing, run Helm in the cluster, wait for the
+gp3 StorageClass when it is missing (both through shared_modules eks_addons), run Helm in the cluster, wait for the
 load balancer, save the hub's service token in a connection info labeled
 jupyterhub, set the hub's environment parameters on the cluster's environment,
 and check that CloudBolt can reach the hub.
@@ -27,9 +27,6 @@ Entry point: run(job, resource, **kwargs) -> (status, output_msg, error_msg)
 
 import json
 import time
-import urllib.parse
-
-from botocore.exceptions import ClientError
 
 from common.methods import set_progress
 from infrastructure.models import CustomField, Environment
@@ -37,7 +34,7 @@ from resources.models import Resource
 from utilities.logger import ThreadLogger
 from utilities.models import ConnectionInfo
 
-from shared_modules import eks_namespace, eks_nodegroups, jupyterhub_workspace as jw, stormforge
+from shared_modules import eks_addons, eks_namespace, eks_nodegroups, jupyterhub_workspace as jw, stormforge
 
 logger = ThreadLogger(__name__)
 
@@ -62,21 +59,10 @@ TOKEN_SECRET = "hub"
 TOKEN_KEY = "hub.services.cloudbolt.apiToken"
 SERVICE_ACCOUNT_NAME = "cloudbolt"
 
-CSI_ADDON = "aws-ebs-csi-driver"
-POD_IDENTITY_ADDON = "eks-pod-identity-agent"
-CSI_ROLE_NAME = "CloudBoltEbsCsiDriverRole"
-CSI_SERVICE_ACCOUNT = "ebs-csi-controller-sa"
-CSI_NAMESPACE = "kube-system"
-# https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html (policy
-# AmazonEBSCSIDriverPolicyV2); the policy page lists this ARN:
-# https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonEBSCSIDriverPolicyV2.html
-CSI_POLICY_PATH = "iam::aws:policy/AmazonEBSCSIDriverPolicyV2"
-
 CONNECTION_PREFIX = "JupyterHub "
 FIELD_URL = "jupyterhub_url"
 FIELD_VERSION = "jupyterhub_version"
 
-ADDON_WAIT_SECONDS = 900
 LB_WAIT_SECONDS = 600
 VERIFY_WAIT_SECONDS = 300
 NAMESPACE_WAIT_SECONDS = 600
@@ -186,154 +172,6 @@ def _preflight(kube, progress):
     logger.info(summary)
     progress(summary)
     return info
-
-
-# ---------------------------------------------------------------------------
-# EBS CSI driver add-on with EKS Pod Identity
-# ---------------------------------------------------------------------------
-
-def _code(exc):
-    return ((getattr(exc, "response", None) or {}).get("Error") or {}).get("Code", "")
-
-
-def _wait_addon(eks, cluster_name, addon, progress):
-    """Wait until the add-on is ACTIVE. Statuses: CREATING, ACTIVE, CREATE_FAILED, DEGRADED, UPDATING, ...
-    https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/describe_addon.html
-    """
-    deadline = time.time() + ADDON_WAIT_SECONDS
-    while True:
-        info = eks.describe_addon(clusterName=cluster_name, addonName=addon)["addon"]
-        status = info.get("status")
-        if status == "ACTIVE":
-            return info
-        if status in ("CREATE_FAILED", "DEGRADED", "UPDATE_FAILED", "DELETE_FAILED"):
-            issues = "; ".join(i.get("message", "") for i in (info.get("health") or {}).get("issues") or [])
-            raise HubInstallError(f"The EKS add-on {addon} is {status}. {issues}".strip())
-        if time.time() > deadline:
-            raise HubInstallError(f"The EKS add-on {addon} is still {status} after {ADDON_WAIT_SECONDS // 60} minutes.")
-        progress(f"Waiting for the EKS add-on {addon} ({status})")
-        time.sleep(POLL_SECONDS)
-
-
-def _create_addon(eks, cluster_name, addon, progress, **extra):
-    """https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/create_addon.html"""
-    try:
-        eks.describe_addon(clusterName=cluster_name, addonName=addon)
-        progress(f"The EKS add-on {addon} already exists; waiting for it to be ACTIVE")
-    except ClientError as exc:
-        if _code(exc) != "ResourceNotFoundException":
-            raise
-        progress(f"Creating the EKS add-on {addon}")
-        for attempt in range(4):
-            try:
-                eks.create_addon(clusterName=cluster_name, addonName=addon, resolveConflicts="OVERWRITE", **extra)
-                break
-            except ClientError as exc2:
-                # A role created seconds ago may not be visible to EKS yet.
-                if _code(exc2) == "InvalidParameterException" and attempt < 3:
-                    time.sleep(10)
-                    continue
-                raise
-    _wait_addon(eks, cluster_name, addon, progress)
-
-
-def _trust_statements(document):
-    """A comparable form of a trust policy: (effect, principals, actions) per statement, order ignored."""
-    statements = document.get("Statement") or []
-    if isinstance(statements, dict):
-        statements = [statements]
-    result = set()
-    for st in statements:
-        principal = st.get("Principal") or {}
-        services = principal.get("Service") if isinstance(principal, dict) else principal
-        services = [services] if isinstance(services, str) else list(services or [])
-        actions = st.get("Action") or []
-        actions = [actions] if isinstance(actions, str) else list(actions)
-        result.add((st.get("Effect"), tuple(sorted(services)), tuple(sorted(actions))))
-    return result
-
-
-def _ensure_csi_role(iam, partition):
-    """Create or reuse the role EKS Pod Identity gives the EBS CSI controller; returns its ARN.
-
-    Trust policy: https://docs.aws.amazon.com/eks/latest/userguide/pod-id-role.html
-    iam.create_role / attach_role_policy:
-    https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/create_role.html
-    https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/attach_role_policy.html
-    """
-    trust_doc = {
-        "Version": "2012-10-17",
-        "Statement": [{
-            "Sid": "AllowEksAuthToAssumeRoleForPodIdentity",
-            "Effect": "Allow",
-            "Principal": {"Service": "pods.eks.amazonaws.com"},
-            "Action": ["sts:AssumeRole", "sts:TagSession"],
-        }],
-    }
-    trust = json.dumps(trust_doc)
-    try:
-        role = iam.get_role(RoleName=CSI_ROLE_NAME)["Role"]
-        # Rewrite the trust policy only when it differs, so reusing the role on a
-        # later install needs no iam:UpdateAssumeRolePolicy. boto3 returns
-        # AssumeRolePolicyDocument already decoded to a dict.
-        # https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_role.html
-        current = role.get("AssumeRolePolicyDocument") or {}
-        if isinstance(current, str):
-            current = json.loads(urllib.parse.unquote(current))
-        if _trust_statements(current) != _trust_statements(trust_doc):
-            iam.update_assume_role_policy(RoleName=CSI_ROLE_NAME, PolicyDocument=trust)
-    except ClientError as exc:
-        if _code(exc) != "NoSuchEntity":
-            raise
-        role = iam.create_role(
-            RoleName=CSI_ROLE_NAME, AssumeRolePolicyDocument=trust,
-            Description="Lets the Amazon EBS CSI driver of an EKS cluster manage EBS volumes (created by CloudBolt).",
-            Tags=[{"Key": "cloudbolt.io/managed-by", "Value": "CloudBolt"}])["Role"]
-    iam.attach_role_policy(RoleName=CSI_ROLE_NAME, PolicyArn=f"arn:{partition}:{CSI_POLICY_PATH}")
-    return role["Arn"]
-
-
-def _ensure_ebs_csi(resource, progress):
-    try:
-        rh, region = eks_namespace.cluster_aws(resource)
-        eks = rh.get_boto3_client(region, "eks")
-        iam = rh.get_boto3_client(region, "iam")
-    except Exception as exc:  # noqa: BLE001
-        raise HubInstallError(f"Could not get AWS access for the cluster: {exc}")
-    cluster_name = eks_namespace.eks_cluster_name(resource)
-    arn = str(resource.get_cf_values_as_dict().get("arn") or "")
-    partition = arn.split(":")[1] if arn.startswith("arn:") and len(arn.split(":")) > 1 else "aws"
-    try:
-        # Pod Identity needs its agent on the nodes. https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html
-        _create_addon(eks, cluster_name, POD_IDENTITY_ADDON, progress)
-        progress(f"Creating or reusing IAM role {CSI_ROLE_NAME}")
-        role_arn = _ensure_csi_role(iam, partition)
-        _create_addon(eks, cluster_name, CSI_ADDON, progress, podIdentityAssociations=[
-            {"serviceAccount": CSI_SERVICE_ACCOUNT, "roleArn": role_arn}])
-    except ClientError as exc:
-        raise HubInstallError(
-            f"AWS refused the EBS CSI driver setup ({_code(exc)}): {exc}. The AWS handler needs "
-            "iam:GetRole, iam:CreateRole, iam:UpdateAssumeRolePolicy, iam:AttachRolePolicy, iam:PassRole, "
-            "eks:DescribeAddon, eks:CreateAddon and eks:CreatePodIdentityAssociation.")
-
-
-def _ensure_storage_class(kube, info, progress):
-    if STORAGE_CLASS in info["classes"]:
-        return
-    make_default = info["default_class"] is None
-    progress(f"Creating StorageClass {STORAGE_CLASS}" + (" as the default" if make_default else ""))
-    body = {
-        "apiVersion": "storage.k8s.io/v1", "kind": "StorageClass",
-        "metadata": {"name": STORAGE_CLASS, "labels": dict(stormforge.MANAGED_LABELS)},
-        "provisioner": EBS_PROVISIONER,
-        "parameters": {"type": "gp3"},
-        "volumeBindingMode": "WaitForFirstConsumer",
-        "reclaimPolicy": "Delete",
-        "allowVolumeExpansion": True,
-    }
-    if make_default:
-        body["metadata"]["annotations"] = {DEFAULT_CLASS_ANNOTATION: "true"}
-    kube.request("POST", "/apis/storage.k8s.io/v1/storageclasses", body=body)
 
 
 # ---------------------------------------------------------------------------
@@ -497,10 +335,13 @@ def install(resource, kube, env, tls_secret, progress=set_progress):
     if info["csi"]:
         progress("The EBS CSI driver is already installed")
     else:
-        _ensure_ebs_csi(resource, progress)
+        try:
+            eks_addons.ensure_ebs_csi(resource, progress)
+        except eks_addons.AddonError as exc:
+            raise HubInstallError(str(exc))
 
     progress("Step 4 of 9: StorageClass")
-    _ensure_storage_class(kube, info, progress)
+    eks_addons.ensure_storage_class(kube, progress)
 
     progress("Step 5 of 9: chart values")
     sizes = list(jw.DEFAULT_SIZES)

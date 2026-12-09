@@ -1,0 +1,18 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-2fd3bhsz",
+            "shared_modules/SHM-sa5yqm9j"
+        ]
+    },
+    "description": "Installs the default EKS managed add-ons, reports add-on state, and finds and deletes the EBS volumes a cluster provisioned, for the AWS EKS blueprint.",
+    "id": "SHM-ma9iytan",
+    "label": "EKS Add-ons",
+    "max_retries": 0,
+    "module_name": "eks_addons",
+    "name": "eks_addons",
+    "resource_technologies": [],
+    "script_filename": "SHM-ma9iytan_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

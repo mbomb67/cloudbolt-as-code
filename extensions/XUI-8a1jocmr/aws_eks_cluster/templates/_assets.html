@@ -23,6 +23,15 @@
     --eks-bad: var(--bs-danger, #dc3545);
   }
   .eksx .eks-card { background: var(--eks-card); border: 1px solid var(--eks-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+  .eksx .eks-cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+  .eksx .eks-cards > .eks-card { flex: 0 1 auto; max-width: 100%; margin-bottom: 0; }
+  .eksx .eks-card-narrow { max-width: 760px; }
+  .eksx .eks-body { padding: 20px 24px; }
+  .eksx .eks-status { display: flex; flex-direction: column; gap: 16px; }
+  .eksx .eks-status .v { display: flex; align-items: flex-start; gap: 8px; }
+  .eksx .eks-status .v > .bi { flex: 0 0 auto; margin-top: 2px; }
+  .eksx .eks-status .eks-ok-icon { color: var(--eks-ok); }
+  .eksx .eks-status-pair { display: flex; flex-wrap: wrap; gap: 16px 32px; }
   .eksx .eks-flat { margin-bottom: 26px; }
   .eksx .eks-flat > .eks-hero-top { padding: 0; }
   .eksx .eks-flat > .eks-card-h { padding: 0 0 12px; border-bottom: 0; }
@@ -135,8 +144,9 @@
       $panel.load(url, function (response, status, xhr) {
         if (status === "error") {
           $panel.html('<div class="eks-card"><div class="eks-alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>Could not load this panel (HTTP ' + xhr.status + ').</div></div></div>');
-        } else if (window.c2 && c2.tooltips) {
-          c2.tooltips.init($panel);
+        } else {
+          if (window.c2 && c2.tooltips) { c2.tooltips.init($panel); }
+          $panel.trigger("eksx:loaded");
         }
       });
     }

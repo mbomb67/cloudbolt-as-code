@@ -20,6 +20,11 @@ xui_urlpatterns = [
         name="aws_eks_nodegroups_panel",
     ),
     path(
+        "aws-eks/<int:resource_id>/power-schedule/",
+        views.power_schedule_panel,
+        name="aws_eks_power_schedule_panel",
+    ),
+    path(
         "aws-eks/<int:resource_id>/workloads/",
         views.workloads_panel,
         name="aws_eks_workloads_panel",
