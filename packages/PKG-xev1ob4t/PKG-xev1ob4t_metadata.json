@@ -3,13 +3,14 @@
         "blueprints/BP-g8g8aecx",
         "blueprints/BP-c9ca1i3z",
         "extensions/XUI-8egdz3e9",
-        "extensions/XUI-wyauaxbl"
+        "extensions/XUI-wyauaxbl",
+        "recurring_jobs/RJB-e2hzhbyx"
     ],
-    "description": "Provisions Google Kubernetes Engine clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, and the StormForge tabs for clusters running the StormForge agent.",
+    "description": "Provisions Google Kubernetes Engine clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, the StormForge tabs for clusters running the StormForge agent, and the recurring job that applies cluster power schedules.",
     "id": "PKG-xev1ob4t",
-    "last_updated": "2026-11-09",
+    "last_updated": "2026-12-09",
     "metadata_version": "2026.1.0",
     "minimum_version_required": "",
     "name": "Google GKE",
-    "version": "1.1.0"
+    "version": "1.2.0"
 }

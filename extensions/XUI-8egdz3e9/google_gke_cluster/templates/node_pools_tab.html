@@ -2,6 +2,12 @@
 {% include "google_gke_cluster/templates/_assets.html" %}
 
 <div id="gkex-node-pools" class="gkex">
+  {% if schedule_notice %}
+  <div class="gke-banner gke-banner-info">
+    <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
+    <div class="gke-banner-body"><div class="gke-banner-t">{{ schedule_notice }}</div></div>
+  </div>
+  {% endif %}
   <div class="gke-flat">
     <div class="gke-hero-top">
       <div>

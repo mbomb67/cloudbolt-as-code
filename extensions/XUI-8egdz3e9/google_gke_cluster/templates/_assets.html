@@ -24,6 +24,15 @@
     --gke-bad: var(--bs-danger, #dc3545);
   }
   .gkex .gke-card { background: var(--gke-card); border: 1px solid var(--gke-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+  .gkex .gke-cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+  .gkex .gke-cards > .gke-card { flex: 0 1 auto; max-width: 100%; margin-bottom: 0; }
+  .gkex .gke-card-narrow { max-width: 760px; }
+  .gkex .gke-body { padding: 20px 24px; }
+  .gkex .gke-status { display: flex; flex-direction: column; gap: 16px; }
+  .gkex .gke-status .v { display: flex; align-items: flex-start; gap: 8px; }
+  .gkex .gke-status .v > .bi { flex: 0 0 auto; margin-top: 2px; }
+  .gkex .gke-status .gke-ok-icon { color: var(--gke-ok); }
+  .gkex .gke-status-pair { display: flex; flex-wrap: wrap; gap: 16px 32px; }
   .gkex .gke-flat { margin-bottom: 26px; }
   .gkex .gke-flat > .gke-hero-top { padding: 0; }
   .gkex .gke-flat > .gke-card-h { padding: 0 0 12px; border-bottom: 0; }
@@ -149,8 +158,9 @@
       $panel.load(url, function (response, status, xhr) {
         if (status === "error") {
           $panel.html('<div class="gke-card"><div class="gke-alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>Could not load this panel (HTTP ' + xhr.status + ').</div></div></div>');
-        } else if (window.c2 && c2.tooltips) {
-          c2.tooltips.init($panel);
+        } else {
+          if (window.c2 && c2.tooltips) { c2.tooltips.init($panel); }
+          $panel.trigger("gkex:loaded");
         }
       });
     }
