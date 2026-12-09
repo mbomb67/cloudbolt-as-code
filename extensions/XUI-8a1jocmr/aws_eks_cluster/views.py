@@ -1556,6 +1556,52 @@ def _schedule_notice(resource):
         return ""
 
 
+MINUTES_PER_WEEK = 7 * 24 * 60
+
+
+def _hours_on_per_week(on_times, off_times):
+    """Hours per week a schedule is in the on state, from its (day, hour, slot)
+    on and off times, or None unless it has both kinds. Events are ordered by
+    (day, hour, slot) and the week wraps: the state before the first event is
+    the state the last one set. (CloudBolt's own get_power_schedule_stats
+    orders without the slot, so an off and an on in the same hour give wrong
+    figures, and its cost rows price servers, which a cluster has none of.)"""
+    if not on_times or not off_times:
+        return None
+    events = sorted(
+        [(d * 1440 + h * 60 + slot, 1) for d, h, slot in on_times]
+        + [(d * 1440 + h * 60 + slot, 0) for d, h, slot in off_times]
+    )
+    on_minutes = 0
+    for index, (minute, kind) in enumerate(events):
+        if kind != 1:
+            continue
+        following = events[(index + 1) % len(events)][0]
+        on_minutes += (following - minute) % MINUTES_PER_WEEK
+    return on_minutes / 60.0
+
+
+def _hours_text(value):
+    return "{:.2f}".format(value).rstrip("0").rstrip(".")
+
+
+def _schedule_hours(resource):
+    """{"on", "off"} text for hours per week, a dash for each when the
+    schedule has only on times or only off times. Reads the two schedule
+    fields directly."""
+    dash = {"on": "—", "off": "—"}
+    try:
+        on_times = [(r.day_of_week, r.hour, r.time_slot) for r in resource.power_on_scheduled_times.all()]
+        off_times = [(r.day_of_week, r.hour, r.time_slot) for r in resource.power_off_scheduled_times.all()]
+        hours_on = _hours_on_per_week(on_times, off_times)
+    except Exception:
+        logger.warning("Power schedule hours unavailable for resource %s", resource.id)
+        return dash
+    if hours_on is None:
+        return dash
+    return {"on": _hours_text(hours_on), "off": _hours_text(MINUTES_PER_WEEK / 60.0 - hours_on)}
+
+
 def _power_schedule_context(resource, profile):
     if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
         raise EKSError("You do not have permission to view this resource's power schedule.")
@@ -1620,12 +1666,7 @@ def _power_schedule_context(resource, profile):
                     for name, sizes in sorted(saved.items())
                 ] if state == "off" else [],
             }
-        # Hours only: the stats' cost rows price servers, which a cluster has none of.
-        try:
-            stats = resource.get_power_schedule_stats()
-            hours = {"on": "{:g}".format(stats["hours_on"]), "off": "{:g}".format(stats["hours_off"])}
-        except Exception:
-            logger.warning("Power schedule hours unavailable for resource %s", resource.id)
+        hours = _schedule_hours(resource)
 
     return {
         "has_schedule": has_schedule,

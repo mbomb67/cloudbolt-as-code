@@ -53,41 +53,38 @@
   {% if status %}
   <div class="eks-card">
     <div class="eks-card-h"><span class="eks-card-t">{% trans "Status" %}</span></div>
-    <div class="eks-meta">
-      <div class="cell">
+    <div class="eks-body eks-status">
+      <div>
         <div class="k">{% trans "Now" %}</div>
         <div class="v">
           {% if status.scaled %}
-            <span class="eks-pill"><i class="bi bi-moon-stars-fill" aria-hidden="true"></i> {{ status.text }}</span>
+            <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
           {% else %}
-            <span class="eks-pill eks-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ status.text }}</span>
+            <i class="bi bi-check-circle-fill eks-ok-icon" aria-hidden="true"></i>
           {% endif %}
-          {% if status.last_applied %}<div class="eks-hint">{% trans "Last change applied" %} {{ status.last_applied }}</div>{% endif %}
-          {% if status.saved %}<div class="eks-hint">{% trans "Sizes saved for the next start (desired nodes)" %}: {{ status.saved|join:", " }}</div>{% endif %}
+          <span>{{ status.text }}</span>
         </div>
+        {% if status.last_applied %}<div class="eks-hint">{% trans "Last change applied" %} {{ status.last_applied }}</div>{% endif %}
+        {% if status.saved %}<div class="eks-hint">{% trans "Sizes saved for the next start (desired nodes)" %}: {{ status.saved|join:", " }}</div>{% endif %}
       </div>
-      <div class="cell">
+      <div>
         <div class="k">{% trans "Next change" %}</div>
-        <div class="v">{% if status.next %}{{ status.next }}{% else %}<span class="eks-muted">&mdash;</span>{% endif %}</div>
+        <div class="v">{% if status.next %}<span>{{ status.next }}</span>{% else %}<span class="eks-muted">&mdash;</span>{% endif %}</div>
       </div>
-      {% if hours %}
-      <div class="cell">
-        <div class="k">{% trans "Hours on per week" %}</div>
-        <div class="v">{{ hours.on }}</div>
+      <div class="eks-status-pair">
+        <div><div class="k">{% trans "Hours on per week" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off per week" %}</div><div class="v">{{ hours.off }}</div></div>
       </div>
-      <div class="cell">
-        <div class="k">{% trans "Hours off per week" %}</div>
-        <div class="v">{{ hours.off }}</div>
-      </div>
-      {% endif %}
     </div>
   </div>
   {% elif hours and has_schedule %}
   <div class="eks-card">
     <div class="eks-card-h"><span class="eks-card-t">{% trans "Per week" %}</span></div>
-    <div class="eks-meta">
-      <div class="cell"><div class="k">{% trans "Hours on" %}</div><div class="v">{{ hours.on }}</div></div>
-      <div class="cell"><div class="k">{% trans "Hours off" %}</div><div class="v">{{ hours.off }}</div></div>
+    <div class="eks-body eks-status">
+      <div class="eks-status-pair">
+        <div><div class="k">{% trans "Hours on" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off" %}</div><div class="v">{{ hours.off }}</div></div>
+      </div>
     </div>
   </div>
   {% endif %}
