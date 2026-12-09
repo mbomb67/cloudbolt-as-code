@@ -5083,7 +5083,8 @@
     "path": "plugins/OHK-shr5y3i6",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-4yw92b8x"
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "blueprints/BP-g8g8aecx"
@@ -5257,7 +5258,9 @@
     "description": "Creates an Amazon EKS cluster and its IAM cluster role in the chosen AWS environment, registers it as a CloudBolt Kubernetes container orchestrator, and stores the cluster details on the resource.",
     "path": "plugins/OHK-u4k6dg46",
     "readme": null,
-    "uses": [],
+    "uses": [
+      "shared_modules/SHM-uvuwh2u4"
+    ],
     "used_by": [
       "blueprints/BP-r5apcf7e"
     ],
@@ -8023,6 +8026,19 @@
       "plugins/OHK-wo1bpehb",
       "plugins/OHK-rbpqlnrs",
       "plugins/OHK-x1984ik1"
+    ]
+  },
+  {
+    "id": "SHM-uvuwh2u4",
+    "type": "shared_modules",
+    "name": "cluster_power_schedule",
+    "description": "Turns the Power Schedule chosen on a cluster order form into the new cluster resource's own power schedule, for the Kubernetes cluster blueprints.",
+    "path": "shared_modules/SHM-uvuwh2u4",
+    "readme": "shared_modules/SHM-uvuwh2u4/README.md",
+    "uses": [],
+    "used_by": [
+      "plugins/OHK-u4k6dg46",
+      "plugins/OHK-shr5y3i6"
     ]
   },
   {
