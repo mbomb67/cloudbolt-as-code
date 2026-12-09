@@ -601,6 +601,22 @@ def run(job, resource, logger=None, **kwargs):
     # available to (group.get_available_environments()).
     entitle_groups(job, cluster_env, entitled_group_ids)
 
+    # A power schedule chosen on the order form becomes the resource's own
+    # power schedule. Guarded so it can never fail the cluster build.
+    try:
+        from shared_modules import cluster_power_schedule
+
+        schedule_note = cluster_power_schedule.apply_ordered_power_schedule(
+            resource, progress=set_progress
+        )
+        if schedule_note:
+            set_progress(schedule_note)
+    except Exception as err:  # noqa: BLE001
+        set_progress(
+            "The ordered power schedule was not applied: {}".format(err)
+            + ". Set it on the Power Schedule tab."
+        )
+
     job.set_progress("EkS cluster created successfully")
 
     return "SUCCESS", "EKS Cluster configured successfully", ""

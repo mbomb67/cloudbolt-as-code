@@ -370,6 +370,8 @@ Polymorphic extras by `tier_type`:
 
 **`parameters[]`** (`service_blueprint.py:197`) — `name`, `label`, `description`, `type` (CF datatype), `required`, `show_as_attribute`, `show_on_servers`, `available_all_servers`, `global_options`, `relevant_osfamilies`, `field_dependency_*_set`, plus: `destination` (`"Resource"` | `"Build Items"` | `"Both"`), `options` (array), `constraints` (object or literal `"Unconstrained"`); preconfigs add `constrained_options` (array or literal `"No options"`).
 
+A blueprint that uses one of CloudBolt's built-in parameters (such as `power_schedule`) lists it with only `name`, `destination`, `options` and `constraints`. The importer writes every other key onto the global field, which every blueprint and server order shares, so a fuller entry would reset any change an admin made to it. An appliance export writes the full entry back; trim it again before committing.
+
 ### Enums
 
 - `deployment_items[].tier_type` (`service_item.py:136-151`): `blueprint`, `copy`, `pod`, `loadbalancer`, `network`, `server`, `plugin`, `email`, `workflow`/`flow`, `script`, `terraform`, `webhook`, `tfconfig`, `tfoperation`.
