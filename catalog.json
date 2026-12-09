@@ -733,7 +733,7 @@
     "id": "XUI-44erx791",
     "type": "extensions",
     "name": "Notebook Workspace",
-    "description": "Adds a Workspace tab to Notebook Workspace resources with the live state, size, owner, collaborators and an Open workspace button, plus the Start, Stop, Change size and collaborator actions.",
+    "description": "Replaces the Overview tab of Notebook Workspace resources with a Workspace tab showing the CloudBolt owner, group, status and labels, the live state, size and collaborators, an Open workspace button, and the Start, Stop, Change size and collaborator actions.",
     "path": "extensions/XUI-44erx791",
     "readme": "extensions/XUI-44erx791/README.md",
     "uses": [],
