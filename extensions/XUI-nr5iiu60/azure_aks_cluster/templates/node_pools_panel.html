@@ -5,6 +5,8 @@
 </div>
 {% else %}
 
+{% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
+
 {# ── Node pools, with the Azure portal's columns ── #}
 <div class="aks-flat">
   <div class="aks-card-h">
@@ -44,10 +46,16 @@
           <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.state %}</td>
           <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.power %}</td>
           <td>{{ r.scale_method }}</td>
-          <td>{{ r.target|default_if_none:"&mdash;" }}</td>
+          <td>
+            {% if r.returns_with is not None %}
+              {{ r.returns_with }}<div class="aks-hint">{% trans "returns with this count at start" %}</div>
+            {% else %}
+              {{ r.target|default_if_none:"&mdash;" }}
+            {% endif %}
+          </td>
           <td>
             {% if r.ready is None %}
-              <span class="aks-muted" title="{% trans 'The cluster nodes could not be read' %}">&mdash;</span>
+              <span class="aks-muted" title="{% if notice %}{% trans 'The cluster is not running' %}{% else %}{% trans 'The cluster nodes could not be read' %}{% endif %}">&mdash;</span>
             {% else %}
               {{ r.ready }}{% if r.target is not None and r.ready < r.target %} <span class="aks-tag aks-tag-warn">{% trans "of" %} {{ r.target }}</span>{% endif %}
             {% endif %}
@@ -97,14 +105,16 @@
 {# ── Nodes, read through the cluster's container orchestrator ── #}
 <div class="aks-flat">
   <div class="aks-card-h">
-    <span class="aks-card-t">{% trans "Nodes" %}{% if not nodes_error %} &middot; {{ nodes|length }}{% endif %}</span>
+    <span class="aks-card-t">{% trans "Nodes" %}{% if not nodes_error and not notice %} &middot; {{ nodes|length }}{% endif %}</span>
     {% if nodes %}
     <div class="aks-card-tools">
       <input class="form-control form-control-sm" type="search" placeholder="{% trans 'Filter' %}" aria-label="{% trans 'Filter nodes' %}" data-aks-filter="#aksx-pool-nodes-table">
     </div>
     {% endif %}
   </div>
-  {% if nodes_error %}
+  {% if notice %}
+    <div class="aks-empty">{% trans "The cluster's nodes are not listed while it is not running." %}</div>
+  {% elif nodes_error %}
     {% include "azure_aks_cluster/templates/_alert.html" with error=nodes_error %}
   {% else %}
   <div class="table-responsive">

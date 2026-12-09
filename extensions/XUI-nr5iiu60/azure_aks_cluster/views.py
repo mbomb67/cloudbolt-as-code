@@ -51,6 +51,18 @@ eks_namespace_name) get two tabs, built by the aks_namespace shared module
   Change). No logs, Secrets or ConfigMaps, and no buttons that change the
   cluster.
 
+- Power Schedule: CloudBolt's own weekly power schedule for the cluster (the
+  stock summary and edit dialog) with the state the recurring job last
+  applied, when the cluster comes back, and the node pools that return at
+  start. Off hours stop the whole cluster; on hours start it.
+- Stopped clusters: while a cluster is stopped, or stopping or starting, every
+  panel that would read the Kubernetes API shows a notice with a Start cluster
+  button (Start or Stop AKS Cluster) instead of an error, and the buttons for
+  actions that cannot run are hidden.
+- The Cluster tab also carries a Baseline card: the settings every cluster
+  from the blueprint gets (workload identity, storage drivers, the default
+  StorageClass) with Apply baseline (Apply AKS Cluster Baseline).
+
 Every button starts one of the blueprints' resource actions as a CloudBolt
 job (Upgrade AKS Version, Add, Scale, Upgrade, Delete and List AKS Node
 Pools, Create AKS Namespace, Manage AKS Cluster Groups, and the namespace
@@ -94,11 +106,12 @@ import inspect
 import re
 import threading
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 
@@ -142,6 +155,22 @@ ACTION_MANAGE_GROUPS = "Manage AKS Cluster Groups"
 ACTION_MANAGE_NAMESPACE_ACCESS = "Manage AKS Namespace Access"
 ACTION_MANAGE_PIPELINE_IDENTITY = "Manage AKS Namespace Pipeline Identity"
 ACTION_REQUEST_QUOTA_CHANGE = "Request AKS Namespace Quota Change"
+
+# ...and of the two the azure_aks module names (POWER_ACTION_NAME,
+# BASELINE_ACTION_NAME); these are the fallbacks for an older copy of it.
+ACTION_START_STOP = "Start or Stop AKS Cluster"
+ACTION_APPLY_BASELINE = "Apply AKS Cluster Baseline"
+
+# CloudBolt's own permissions for a resource's power schedule, and the URL name
+# of the stock dialog that edits it (resources/urls.py). The dialog works on a
+# resource that has no servers.
+PERM_VIEW_POWER_SCHEDULE = "resource.view_power_schedule"
+PERM_MANAGE_POWER_SCHEDULE = "resource.manage_power_schedule"
+EDIT_POWER_SCHEDULE_URL = "resource_edit_power_schedule"
+
+# provisioningState values while a stop or start is in flight.
+# https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+TRANSITIONS = {"Stopping": "stopping", "Starting": "starting"}
 
 # Custom fields that mark the resources the tabs belong on.
 CLUSTER_MARKER_FIELD = "aks_cluster_name"
@@ -320,6 +349,86 @@ def _environment_name(resource):
     except (TypeError, ValueError):
         return ""
     return env.name if env else ""
+
+
+# ---------------------------------------------------------------------------
+# Stopped clusters
+# ---------------------------------------------------------------------------
+# A stopped cluster has no API server or nodes: Azure keeps answering for the
+# managed cluster itself, but anything that reads Kubernetes fails. The panels
+# below show one notice instead and skip those reads. The stored power state
+# (aks_power_state, written by discovery and the actions) decides whether to
+# look before a read; after a failed read one live GET settles it.
+# https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+def _stopped_notice(resource, profile, cluster_json=None, live=False):
+    """The notice for a cluster that is stopped, stopping or starting, or None.
+
+    With cluster_json (a managed cluster GET the caller already made) nothing
+    more is read. Without it the stored power state is checked first and only
+    a stored Stopped is confirmed with one cluster GET; live=True skips the
+    stored state and always reads Azure (used after a Kubernetes read failed
+    on a cluster whose stored state says it runs). Never raises: any problem
+    means no notice and the caller's own error handling applies."""
+    try:
+        aks = _aks()
+        if cluster_json is None:
+            if not live and aks.stored_power_state(resource) != aks.POWER_STOPPED:
+                return None
+            cluster_json = aks.cluster_for_resource(resource).get()
+        provisioning = ((cluster_json or {}).get("properties") or {}).get("provisioningState") or ""
+        stopped = bool(aks.is_stopped(cluster_json))
+        transition = TRANSITIONS.get(provisioning)
+        if not stopped and not transition:
+            return None
+        name = _cluster_name(resource)
+        if transition:
+            return {
+                "text": "Cluster '{}' is {}; try again in a few minutes.".format(name, transition),
+                "style": "info",
+                "icon": "bi-hourglass-split",
+                "start_url": "",
+            }
+        status = aks.power_schedule_status(resource, cluster_json=cluster_json) or {}
+        return {
+            "text": aks.stopped_message(resource, cluster_json),
+            # A cluster that nothing will start again is the one stopped
+            # state worth a warning; a scheduled stop is only information.
+            "style": "warn" if status.get("orphaned") else "info",
+            "icon": "bi-moon-stars-fill",
+            "start_url": _action_url(profile, resource, getattr(aks, "POWER_ACTION_NAME", ACTION_START_STOP)),
+        }
+    except Exception:
+        logger.warning("No stopped notice for resource %s", resource.id, exc_info=True)
+        return None
+
+
+def _is_stopped_error(exc):
+    try:
+        return isinstance(exc, _aks().AKSStoppedError)
+    except Exception:
+        return False
+
+
+def _plain_notice(text):
+    return {"text": text, "style": "info", "icon": "bi-moon-stars-fill", "start_url": ""}
+
+
+def _stored_stopped(resource):
+    """True when the stored power state says Stopped (database only)."""
+    try:
+        aks = _aks()
+        return aks.stored_power_state(resource) == aks.POWER_STOPPED
+    except Exception:
+        return False
+
+
+def _namespace_cluster(ns, resource):
+    """The cluster resource a namespace landing zone belongs to, or None."""
+    try:
+        return ns.load_cluster_resource(resource)
+    except Exception:
+        logger.warning("No cluster resource for namespace resource %s", resource.id, exc_info=True)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -589,7 +698,7 @@ def _version_support(aks, arm, location, current, support_plan, warnings):
     }
 
 
-def _upgrades(aks, cluster, current, channel, pools, url, warnings):
+def _upgrades(aks, cluster, current, channel, pools, url, warnings, blocked=False):
     """Control-plane versions AKS offers this cluster and the node pools left
     behind it. AKS only lists the targets it allows (one minor version at a
     time unless the cluster is on LTS). While an automatic upgrade channel is
@@ -606,7 +715,8 @@ def _upgrades(aks, cluster, current, channel, pools, url, warnings):
             if item.get("kubernetesVersion"):
                 targets.append({"version": item["kubernetesVersion"], "preview": bool(item.get("isPreview"))})
     except aks.AKSError as exc:
-        warnings.append("Available upgrades could not be read: {}".format(exc))
+        if not blocked:
+            warnings.append("Available upgrades could not be read: {}".format(exc))
     targets.sort(key=lambda t: aks.version_key(t["version"]), reverse=True)
     ga = [t for t in targets if not t["preview"]]
     behind = sorted(
@@ -621,8 +731,51 @@ def _upgrades(aks, cluster, current, channel, pools, url, warnings):
         "latest": ga[0]["version"] if ga else "",
         "auto": str(channel or "none").lower() != "none",
         "pools_behind": behind,
-        "url": url if targets else "",
+        # An upgrade cannot start on a stopped or transitioning cluster.
+        "url": url if targets and not blocked else "",
     }
+
+
+# Baseline rows: the state the azure_aks module reports, as a pill.
+BASELINE_PILLS = {
+    "on": ("On", "ok", "bi-check-circle-fill"),
+    "off": ("Off", "warn", "bi-exclamation-triangle-fill"),
+    "managed": ("Managed by AKS", "muted", "bi-gear"),
+    "unknown": ("Unknown", "muted", "bi-question-circle"),
+}
+
+
+def _baseline_card(aks, resource, profile, cluster_json, blocked):
+    """The Baseline card from azure_aks.baseline_rows, or None when the module
+    is an older copy without it or the rows cannot be built."""
+    rows_for = getattr(aks, "baseline_rows", None)
+    missing_for = getattr(aks, "baseline_missing", None)
+    if rows_for is None or missing_for is None:
+        return None
+    try:
+        raw = rows_for(cluster_json, resource)
+        missing = list(missing_for(cluster_json))
+    except Exception:
+        logger.exception("Baseline rows failed for resource %s", resource.id)
+        return None
+    rows = []
+    for row in raw:
+        state = row.get("state") or "unknown"
+        text, style, icon = BASELINE_PILLS.get(state, BASELINE_PILLS["unknown"])
+        rows.append({
+            "label": row.get("label") or row.get("key") or "",
+            "pill": _pill(text, style, icon),
+            "detail": row.get("detail") or "",
+            "docs": row.get("docs") or "",
+        })
+    storage_unknown = any(
+        row.get("key") == "default_storage_class" and row.get("state") == "unknown" for row in raw
+    )
+    action = getattr(aks, "BASELINE_ACTION_NAME", ACTION_APPLY_BASELINE)
+    apply_url = ""
+    if (missing or storage_unknown) and not blocked:
+        apply_url = _action_url(profile, resource, action)
+    return {"rows": rows, "pending": bool(missing or storage_unknown), "apply_url": apply_url}
 
 
 def _cluster_context(resource, profile):
@@ -633,6 +786,8 @@ def _cluster_context(resource, profile):
     # https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
     data = cluster.get()
     props = data.get("properties") or {}
+    notice = _stopped_notice(resource, profile, cluster_json=data)
+    blocked = notice is not None
     sku = data.get("sku") or {}
     location = data.get("location") or ""
     current = props.get("currentKubernetesVersion") or props.get("kubernetesVersion") or ""
@@ -659,15 +814,18 @@ def _cluster_context(resource, profile):
 
     upgrades = _upgrades(
         aks, cluster, current, channel, pools,
-        _action_url(profile, resource, ACTION_UPGRADE_VERSION), warnings,
+        _action_url(profile, resource, ACTION_UPGRADE_VERSION), warnings, blocked,
     )
     try:
         extensions = _extension_rows(cluster.list_extensions())
     except aks.AKSError as exc:
-        warnings.append("Cluster extensions could not be read: {}".format(exc))
+        if not blocked:
+            warnings.append("Cluster extensions could not be read: {}".format(exc))
         extensions = []
 
     return {
+        "notice": notice,
+        "baseline": _baseline_card(aks, resource, profile, data, blocked),
         "cluster": {
             "status": _cluster_status(props.get("provisioningState"), (props.get("powerState") or {}).get("code")),
             "resource_group": resource_group,
@@ -788,22 +946,50 @@ def _node_pools_context(resource, profile):
     warnings = []
 
     # https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
-    cluster_props = cluster.get().get("properties") or {}
+    cluster_data = cluster.get()
+    cluster_props = cluster_data.get("properties") or {}
+    # Stopped, stopping or starting: no Kubernetes read, no buttons that cannot run.
+    notice = _stopped_notice(resource, profile, cluster_json=cluster_data)
+    blocked = notice is not None
+    stopped = bool(aks.is_stopped(cluster_data))
     cluster_version = cluster_props.get("currentKubernetesVersion") or cluster_props.get("kubernetesVersion") or ""
     # https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/list
-    pools = cluster.list_pools()
+    try:
+        pools = cluster.list_pools()
+    except aks.AKSError:
+        # Whether agent pool reads answer on a stopped cluster is not
+        # documented; the cluster's own pool profiles are enough to list them.
+        if not blocked:
+            raise
+        pools = [{"name": p.get("name"), "properties": p} for p in cluster_props.get("agentPoolProfiles") or []]
     tracked = set(aks.pool_sub_resources(resource).values_list("name", flat=True))
 
+    # What a stopped cluster's pools return with: the counts saved when it was
+    # stopped, else the count the node pool sub-resource last recorded (ARM may
+    # report 0 nodes while stopped).
+    saved_sizes, stored_counts = {}, {}
+    if stopped:
+        try:
+            saved_sizes = aks.power_schedule_status(resource, cluster_json=cluster_data).get("saved_sizes") or {}
+        except Exception:
+            logger.warning("Saved node pool sizes unavailable for resource %s", resource.id, exc_info=True)
+        try:
+            for sub in aks.pool_sub_resources(resource):
+                stored_counts[sub.name] = _attr(sub, "aks_pool_node_count")
+        except Exception:
+            logger.warning("Stored node pool counts unavailable for resource %s", resource.id, exc_info=True)
+
     nodes, nodes_error = [], ""
-    try:
-        _, wrapper = _k8s_wrapper(resource)
-        # GET /api/v1/nodes
-        nodes = wrapper.get_nodes_raw().get("items", []) or []
-    except PanelError as exc:
-        nodes_error = str(exc)
-    except Exception as exc:
-        logger.exception("Kubernetes node read failed for resource %s", resource.id)
-        nodes_error = "The cluster's nodes could not be read: {}".format(exc)
+    if not blocked:
+        try:
+            _, wrapper = _k8s_wrapper(resource)
+            # GET /api/v1/nodes
+            nodes = wrapper.get_nodes_raw().get("items", []) or []
+        except PanelError as exc:
+            nodes_error = str(exc)
+        except Exception as exc:
+            logger.exception("Kubernetes node read failed for resource %s", resource.id)
+            nodes_error = "The cluster's nodes could not be read: {}".format(exc)
     ready_by_pool = {}
     for node in nodes:
         if _ready(node) == "True":
@@ -811,11 +997,11 @@ def _node_pools_context(resource, profile):
             ready_by_pool[pool_name] = ready_by_pool.get(pool_name, 0) + 1
 
     system_pools = sum(1 for p in pools if (p.get("properties") or {}).get("mode") == "System")
-    can_scale = _action_for(profile, resource, ACTION_SCALE_POOL) is not None
+    can_scale = not blocked and _action_for(profile, resource, ACTION_SCALE_POOL) is not None
     # CloudBolt's own dialogs: each action's dropdown lists every node pool,
-    # so one URL serves every row.
-    upgrade_url = _action_url(profile, resource, ACTION_UPGRADE_POOL)
-    delete_url = _action_url(profile, resource, ACTION_DELETE_POOL)
+    # so one URL serves every row. None of them can run on a stopped cluster.
+    upgrade_url = "" if blocked else _action_url(profile, resource, ACTION_UPGRADE_POOL)
+    delete_url = "" if blocked else _action_url(profile, resource, ACTION_DELETE_POOL)
 
     rows = []
     for pool in pools:
@@ -835,13 +1021,23 @@ def _node_pools_context(resource, profile):
         autoscale = bool(props.get("enableAutoScaling"))
         mode = props.get("mode") or ""
         only_system = mode == "System" and system_pools <= 1
+        returns_with = None
+        if stopped and not props.get("count"):
+            returns_with = (saved_sizes.get(name) or {}).get("count")
+            if returns_with in (None, ""):
+                returns_with = stored_counts.get(name)
+            try:
+                returns_with = int(returns_with) if returns_with not in (None, "") else None
+            except (TypeError, ValueError):
+                returns_with = None
         rows.append({
             "name": name,
             "state": _provisioning_pill(props.get("provisioningState")),
             "power": _power_pill((props.get("powerState") or {}).get("code")),
             "scale_method": "Autoscale" if autoscale else "Manual",
             "target": props.get("count"),
-            "ready": ready_by_pool.get(name, 0) if not nodes_error else None,
+            "returns_with": returns_with,
+            "ready": ready_by_pool.get(name, 0) if not nodes_error and not blocked else None,
             "min": props.get("minCount") if autoscale else None,
             "max": props.get("maxCount") if autoscale else None,
             "mode": mode,
@@ -864,6 +1060,7 @@ def _node_pools_context(resource, profile):
             "delete_url": delete_url if not only_system else "",
         })
     return {
+        "notice": notice,
         "rows": rows,
         "kubernetes_version": cluster_version,
         "nodes": _node_rows(nodes),
@@ -934,7 +1131,18 @@ def _k8s_deployments(wrapper):
 
 def _workloads_context(resource, profile):
     aks = _aks()
-    orchestrator, wrapper = _k8s_wrapper(resource)
+    notice = _stopped_notice(resource, profile)
+    if notice:
+        return {"notice": notice, "notice_only": True}
+    try:
+        orchestrator, wrapper = _k8s_wrapper(resource)
+    except PanelError:
+        # A wrapper that cannot be built may mean a stopped cluster; a missing
+        # orchestrator does not.
+        notice = _stopped_notice(resource, profile, live=True) if _orchestrator(resource) else None
+        if notice:
+            return {"notice": notice, "notice_only": True}
+        raise
     try:
         # The wrapper's raw getters read the core API cluster-wide when no
         # namespace is given (GET /api/v1/nodes, /pods, /namespaces, /services).
@@ -945,6 +1153,9 @@ def _workloads_context(resource, profile):
         deployments = _k8s_deployments(wrapper).get("items", []) or []
     except Exception as exc:
         logger.exception("Kubernetes API read failed for resource %s", resource.id)
+        notice = _stopped_notice(resource, profile, live=True)
+        if notice:
+            return {"notice": notice, "notice_only": True}
         raise PanelError(
             "The cluster API could not be read through orchestrator {}: {}".format(orchestrator.name, exc)
         )
@@ -1106,7 +1317,10 @@ def _panel(request, resource_id, template, build):
         except PanelError as exc:
             context = {"error": str(exc)}
         except Exception as exc:
-            if _is_aks_error(exc):
+            if _is_stopped_error(exc):
+                notice = _stopped_notice(resource, profile, live=True)
+                context = {"notice": notice or _plain_notice(str(exc)), "notice_only": True}
+            elif _is_aks_error(exc):
                 logger.warning("Azure call failed for resource %s: %s", resource.id, exc)
                 context = {"error": "Azure returned an error: {}".format(exc)}
             else:
@@ -1194,10 +1408,21 @@ PRINCIPAL_TYPES = {"User": "User", "Group": "Group", "ServicePrincipal": "Servic
 def _connect_context(resource, profile):
     """Connection details for a namespace landing zone, from aks_namespace."""
     ns = _aks_namespace()
+    # A stopped cluster still has its managed namespace in Azure, so the
+    # details may load; when they do not, the notice stands alone.
+    parent = _namespace_cluster(ns, resource)
+    notice = _stopped_notice(parent, profile) if parent is not None else None
     try:
         details = ns.connection_details(resource)
-    except ns.AccessError as exc:
-        raise PanelError(str(exc))
+    except Exception as exc:
+        if notice is None and parent is not None:
+            notice = _stopped_notice(parent, profile, live=True)
+        if notice:
+            return {"notice": notice, "notice_only": True}
+        if isinstance(exc, ns.AccessError):
+            raise PanelError(str(exc))
+        raise
+    details["notice"] = notice
     cluster = details.pop("cluster_resource", None)
     cluster_url = ""
     if cluster is not None and _can_view(profile, cluster):
@@ -1488,11 +1713,25 @@ def _namespace_workloads_context(resource, profile):
         namespace, orchestrator, cluster_name = ns.load_cluster(resource)
     except ValueError as exc:
         raise PanelError("This namespace cannot be read: {}.".format(exc))
+    except Exception as exc:
+        # load_cluster refuses a stopped or transitioning host cluster.
+        if _is_stopped_error(exc):
+            parent = _namespace_cluster(ns, resource)
+            notice = _stopped_notice(parent, profile, live=True) if parent is not None else None
+            return {"notice": notice or _plain_notice(str(exc)), "notice_only": True}
+        raise
     if not ns.NAMESPACE_NAME_RE.match(str(namespace)):
         raise PanelError("'{}' is not a valid Kubernetes namespace name.".format(namespace))
+    parent = _namespace_cluster(ns, resource)
+    notice = _stopped_notice(parent, profile) if parent is not None else None
+    if notice:
+        return {"notice": notice, "notice_only": True}
     try:
         get = _namespace_api(orchestrator.get_api_wrapper())
     except Exception as exc:
+        notice = _stopped_notice(parent, profile, live=True) if parent is not None else None
+        if notice:
+            return {"notice": notice, "notice_only": True}
         raise PanelError("The cluster API could not be reached through orchestrator {}: {}".format(orchestrator.name, exc))
 
     warnings = []
@@ -1530,6 +1769,13 @@ def _namespace_workloads_context(resource, profile):
     )
     events, warning_count = _event_rows(items("Events", "/api/v1" + path + "/events"))
 
+    # Reads that failed on a cluster the stored state calls running: one live
+    # look, and the notice replaces the warnings if the cluster is stopped.
+    if warnings and parent is not None:
+        notice = _stopped_notice(parent, profile, live=True)
+        if notice:
+            return {"notice": notice, "notice_only": True}
+
     return {
         "namespace": namespace,
         "cluster_name": cluster_name,
@@ -1549,6 +1795,117 @@ def _namespace_workloads_context(resource, profile):
 
 def namespace_workloads_panel(request, resource_id):
     return _panel(request, resource_id, "namespace_workloads_panel.html", _namespace_workloads_context)
+
+
+# ---------------------------------------------------------------------------
+# Power Schedule tab
+# ---------------------------------------------------------------------------
+# The schedule is CloudBolt's own (the fields every Resource carries, edited
+# with the stock dialog). The recurring job named azure_aks.RECURRING_JOB_NAME
+# reads it and stops or starts the cluster; azure_aks.power_schedule_status
+# reports what it last did. The built-in tab is hidden on a resource without
+# servers, so this tab shows the same weekly summary.
+def _schedule_time(iso_utc, tz_name, with_date=False):
+    """An ISO UTC time (2026-12-14T14:00:00Z) as 'Monday 8:00 AM' in the
+    schedule's time zone, or '' when it cannot be read."""
+    try:
+        when = datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return ""
+    suffix = ""
+    try:
+        local = when.astimezone(ZoneInfo(tz_name))
+    except Exception:
+        # No usable zone: say so rather than print UTC under another zone's name.
+        local, suffix = when, " UTC"
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    if with_date:
+        return "{} {}, {}{}".format(local.strftime("%a"), local.strftime("%b %d"), clock, suffix)
+    return "{} {}{}".format(local.strftime("%A"), clock, suffix)
+
+
+SCHEDULE_STATES = {
+    "on": "On: the schedule has the cluster running",
+    "off": "Off: the schedule has stopped the cluster",
+    "stopping": "Stopping: the schedule is stopping the cluster",
+    "starting": "Starting: the schedule is starting the cluster",
+}
+
+
+def _power_schedule_context(resource, profile):
+    aks = _aks()
+    if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
+        raise PanelError("You do not have permission to view this resource's power schedule.")
+    status_for = getattr(aks, "power_schedule_status", None)
+    if status_for is None:
+        raise PanelError("The azure_aks shared module (SHM-ptvp0km4) on this CloudBolt is older than this extension; sync it.")
+
+    # The live cluster, best effort: the page still shows the schedule when Azure cannot be read.
+    cluster_json = None
+    try:
+        # https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+        cluster_json = aks.cluster_for_resource(resource).get()
+    except Exception as exc:
+        logger.info("Cluster read for the power schedule of resource %s failed: %s", resource.id, exc)
+    status = status_for(resource, cluster_json=cluster_json) or {}
+    has_schedule = bool(status.get("has_schedule"))
+    tz_name = status.get("timezone") or ""
+
+    envelope = ""
+    if has_schedule:
+        try:
+            envelope = resource.power_schedule_envelope()
+        except Exception:
+            logger.exception("Could not build the power schedule envelope of resource %s", resource.id)
+
+    edit_url = ""
+    if _has_permission(profile, PERM_MANAGE_POWER_SCHEDULE, resource):
+        try:
+            edit_url = reverse(EDIT_POWER_SCHEDULE_URL, args=[resource.id])
+        except NoReverseMatch:
+            edit_url = ""
+
+    if cluster_json is not None:
+        props = cluster_json.get("properties") or {}
+        power = _cluster_status(props.get("provisioningState"), (props.get("powerState") or {}).get("code"))
+        power_hint = ""
+    else:
+        power = _power_pill(status.get("power_state"))
+        power_hint = "Last known state; Azure could not be read just now."
+    notice = _stopped_notice(resource, profile, cluster_json=cluster_json) if cluster_json is not None else None
+
+    upcoming, next_time = "", _schedule_time(status.get("next_time_utc"), tz_name)
+    if next_time and status.get("next_action") == "off":
+        upcoming = "Stops the cluster {}".format(next_time)
+    elif next_time and status.get("next_action") == "on":
+        upcoming = "Starts the cluster {}".format(next_time)
+
+    saved = status.get("saved_sizes") or {}
+    return {
+        "notice": notice,
+        "has_schedule": has_schedule,
+        "timezone": tz_name,
+        "envelope": envelope,
+        "edit_url": edit_url,
+        "power": power,
+        "power_hint": power_hint,
+        "state_text": SCHEDULE_STATES.get(status.get("state") or "", "Not changed by the schedule yet"),
+        "last_applied": _schedule_time(status.get("last_applied"), tz_name, with_date=True),
+        "next": upcoming,
+        "returns": [
+            "{} ({})".format(name, (sizes or {}).get("count"))
+            for name, sizes in sorted(saved.items())
+            if (sizes or {}).get("count") not in (None, "")
+        ],
+        "engine_enabled": status.get("engine_enabled"),
+        "engine_missing": has_schedule and status.get("engine_enabled") is False,
+        "job_name": getattr(aks, "RECURRING_JOB_NAME", "Stop and Start AKS Clusters on Power Schedule"),
+        "orphaned": bool(status.get("orphaned")),
+    }
+
+
+def power_schedule_panel(request, resource_id):
+    return _panel(request, resource_id, "power_schedule_panel.html", _power_schedule_context)
 
 
 # ---------------------------------------------------------------------------
@@ -1929,6 +2286,22 @@ class ClusterTabDelegate(TabExtensionDelegate):
         return shown
 
 
+class PowerScheduleTabDelegate(ClusterTabDelegate):
+    """Clusters, for viewers who may see the resource's power schedule. Not
+    when the resource has servers: CloudBolt then shows its own Power Schedule
+    tab, which takes the same slug (power-schedule)."""
+
+    def should_display(self):
+        if not super().should_display():
+            return False
+        try:
+            if self.instance.server_set.exclude(status="HISTORICAL").exists():
+                return False
+        except Exception:
+            logger.warning("Server check failed for resource %s", self.instance.id, exc_info=True)
+        return _has_permission(self.viewer, PERM_VIEW_POWER_SCHEDULE, self.instance)
+
+
 class NamespaceTabDelegate(TabExtensionDelegate):
     """Namespace landing zones of the AKS Namespace blueprint."""
 
@@ -1991,7 +2364,8 @@ def aks_node_pools_tab(request, obj_id):
     context = _tab_context(resource)
     context.update({
         "node_pools_url": reverse("azure_aks_node_pools_panel", args=[resource.id]),
-        "add_url": _action_url(profile, resource, ACTION_ADD_POOL),
+        # Only start and delete are allowed on a stopped cluster.
+        "add_url": "" if _stored_stopped(resource) else _action_url(profile, resource, ACTION_ADD_POOL),
         "list_url": _action_url(profile, resource, ACTION_LIST_POOLS),
     })
     return render(request, TEMPLATES + "node_pools_tab.html", context)
@@ -2017,7 +2391,8 @@ def aks_workloads_tab(request, obj_id):
         "workloads_url": reverse("azure_aks_workloads_panel", args=[resource.id]),
         "orchestrator_name": orchestrator.name if orchestrator is not None else "",
         "orchestrator_url": orchestrator_url,
-        "create_namespace_url": _action_url(
+        # Create AKS Namespace refuses a stopped cluster.
+        "create_namespace_url": "" if _stored_stopped(resource) else _action_url(
             request.get_user_profile(), resource, ACTION_CREATE_NAMESPACE
         ),
     })
@@ -2040,6 +2415,19 @@ def aks_groups_tab(request, obj_id):
         if _action_for(profile, resource, ACTION_MANAGE_GROUPS) else "",
     })
     return render(request, TEMPLATES + "groups_tab.html", context)
+
+
+@tab_extension(
+    model=Resource,
+    title="Power Schedule",
+    delegate=PowerScheduleTabDelegate,
+    description="Weekly power schedule that stops and starts the AKS cluster, with its current state",
+)
+def aks_power_schedule_tab(request, obj_id):
+    resource = get_object_or_404(Resource, pk=obj_id)
+    context = _tab_context(resource)
+    context["schedule_url"] = reverse("azure_aks_power_schedule_panel", args=[resource.id])
+    return render(request, TEMPLATES + "power_schedule_tab.html", context)
 
 
 def _namespace_tab_context(resource):

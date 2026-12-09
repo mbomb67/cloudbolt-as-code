@@ -17,6 +17,11 @@ xui_urlpatterns = [
         name="azure_aks_node_pools_panel",
     ),
     path(
+        "azure-aks/<int:resource_id>/power-schedule/",
+        views.power_schedule_panel,
+        name="azure_aks_power_schedule_panel",
+    ),
+    path(
         "azure-aks/<int:resource_id>/workloads/",
         views.workloads_panel,
         name="azure_aks_workloads_panel",

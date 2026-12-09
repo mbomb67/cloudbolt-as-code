@@ -5,6 +5,9 @@
 </div>
 {% else %}
 
+{# ── Stopped, stopping or starting ── #}
+{% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
+
 {# ── Running jobs ── #}
 {% if jobs %}
 <div class="aks-banner aks-banner-info">
@@ -274,6 +277,43 @@
     </dl>
   </div>
 </div>
+
+{# ── Baseline: the settings every cluster from the blueprint gets ── #}
+{% if baseline %}
+<div class="aks-flat">
+  <div class="aks-card-h">
+    <span class="aks-card-t">{% trans "Baseline" %}</span>
+    <div class="aks-card-tools">
+      {% if baseline.apply_url %}
+      <a class="btn btn-sm btn-primary open-dialog" href="{{ baseline.apply_url }}">
+        <i class="bi bi-check2-square" aria-hidden="true"></i> {% trans "Apply baseline" %}
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="aks-note">{% trans "The settings every cluster from this blueprint gets. Other AKS add-ons are not installed by default." %}</div>
+  <div class="table-responsive">
+    <table class="aks-table">
+      <thead>
+        <tr>
+          <th>{% trans "Setting" %}</th>
+          <th>{% trans "State" %}</th>
+          <th>{% trans "Details" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in baseline.rows %}
+        <tr>
+          <td>{{ r.label }}{% if r.docs %} <a href="{{ r.docs }}" target="_blank" rel="noopener" aria-label="{% trans 'Documentation' %}"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>{% endif %}</td>
+          <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.pill %}</td>
+          <td class="aks-muted">{{ r.detail|default:"" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 
 {# ── Integrations: the managed add-ons ── #}
 <div class="aks-flat">

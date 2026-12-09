@@ -26,6 +26,7 @@ from shared_modules.azure_aks import (
     AKSError,
     NODE_POOL_NAME_RE,
     cluster_for_resource,
+    require_running,
     environment_node_sizes,
     pool_label,
     upsert_pool_sub_resource,
@@ -187,7 +188,8 @@ def run(job, resource, **kwargs):
 
     try:
         cluster = cluster_for_resource(resource)
-        cluster_json = cluster.get()
+        # AKS allows only start and delete on a stopped cluster.
+        cluster_json = require_running(resource, cluster)
         if cluster.get_pool(name, allow_404=True) is not None:
             return ("FAILURE", "", f"Cluster '{cluster.name}' already has a node pool named '{name}'. "
                     "Choose another name.")

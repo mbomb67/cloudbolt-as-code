@@ -27,6 +27,16 @@ extension. It has four parts:
 4. Generic ARM helpers the namespace module builds on: role assignments and
    user-assigned managed identities with federated credentials.
 
+5. Day-2 power and baseline helpers: ``require_running`` (the guard day-2
+   actions call, because AKS takes only start and delete on a stopped
+   cluster), ``set_cluster_power`` (start or stop by hand), ``apply_baseline``
+   with ``baseline_properties`` / ``baseline_missing`` / ``baseline_rows`` /
+   ``stamp_default_storage_class`` (the default settings that stand in for the
+   EKS default add-ons), and the power schedule engine
+   (``scheduled_clusters``, ``start_power_schedule``,
+   ``finish_power_schedules``, ``power_schedule_status``) that the recurring
+   job Stop and Start AKS Clusters on Power Schedule runs.
+
 The Kubernetes Cluster resource type is shared with the AWS EKS blueprint;
 an AKS cluster is told apart by its ``aks_cluster_name`` value.
 
@@ -47,6 +57,8 @@ import uuid
 
 import requests
 import yaml
+from django.db.models import Q
+from zoneinfo import ZoneInfo
 
 from common.methods import set_progress
 from infrastructure.models import CustomField, Environment
@@ -117,6 +129,17 @@ class AKSError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.code = code or ""
+
+
+class AKSStoppedError(AKSError):
+    """The cluster is stopped, or is stopping or starting, so AKS takes no other operation on it."""
+
+
+POWER_RUNNING = "Running"
+POWER_STOPPED = "Stopped"
+# Plugin names of the two day-2 actions this module's messages point to.
+POWER_ACTION_NAME = "Start or Stop AKS Cluster"
+BASELINE_ACTION_NAME = "Apply AKS Cluster Baseline"
 
 
 # ---------------------------------------------------------------------------
@@ -460,19 +483,31 @@ class AKSCluster:
                     profile["orchestratorVersion"] = profile.get("currentOrchestratorVersion") or ""
         return self.update(mutate, what=f"Upgrading '{self.name}' to Kubernetes {version}")
 
+    def request_start(self):
+        """POST managedClusters/{name}/start without waiting; returns the response (202 with a Location header).
+        https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
+        https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+        """
+        return self.arm.call("POST", f"{self.id}/start", ok=(200, 202, 204), what=f"Starting '{self.name}'")
+
+    def request_stop(self):
+        """POST managedClusters/{name}/stop without waiting; returns the response (202 with a Location header).
+        https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
+        https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+        """
+        return self.arm.call("POST", f"{self.id}/stop", ok=(200, 202, 204), what=f"Stopping '{self.name}'")
+
     def start(self):
-        """POST managedClusters/{name}/start.
+        """POST managedClusters/{name}/start and wait.
         https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
         """
-        resp = self.arm.call("POST", f"{self.id}/start", ok=(200, 202, 204), what=f"Starting '{self.name}'")
-        self.arm.wait(resp, what=f"Starting '{self.name}'")
+        self.arm.wait(self.request_start(), what=f"Starting '{self.name}'")
 
     def stop(self):
-        """POST managedClusters/{name}/stop.
+        """POST managedClusters/{name}/stop and wait.
         https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
         """
-        resp = self.arm.call("POST", f"{self.id}/stop", ok=(200, 202, 204), what=f"Stopping '{self.name}'")
-        self.arm.wait(resp, what=f"Stopping '{self.name}'")
+        self.arm.wait(self.request_stop(), what=f"Stopping '{self.name}'")
 
     def delete(self):
         """DELETE managedClusters/{name} and wait. Returns False when it was already gone.
@@ -767,6 +802,8 @@ RESOURCE_ID_FIELD = (
     "aks_resource_id", "AKS Resource ID", "STR", "Azure resource ID of the AKS cluster or node pool.", False,
 )
 
+DEFAULT_CLASS_FIELD = "aks_default_storage_class"
+
 # The custom fields on a Kubernetes Cluster resource of this blueprint.
 CLUSTER_FIELDS = [
     ("aks_cluster_name", "AKS Cluster Name", "STR", "Name of the AKS managed cluster.", True),
@@ -784,6 +821,8 @@ CLUSTER_FIELDS = [
     ("aks_authentication", "Authentication", "STR", "Kubernetes authentication and authorization mode.", True),
     ("aks_node_resource_group", "Node Resource Group", "STR", "Resource group AKS manages for the nodes.", False),
     ("aks_upgrade_channel", "Upgrade Channel", "STR", "Automatic Kubernetes upgrade channel.", False),
+    ("aks_default_storage_class", "Default StorageClass", "STR",
+     "StorageClass the cluster uses for a volume claim that names none, as read from the cluster.", True),
     ("container_orchestrator_id", "Container Orchestrator ID", "INT",
      "Kubernetes container orchestrator CloudBolt uses to reach the cluster.", False),
 ]
@@ -907,14 +946,30 @@ def stamp_cluster(resource, cluster_json, rh=None, env=None):
     resource.save()
 
 
-def pool_values(pool_json):
-    """The POOL_FIELDS values for an agentPool as GET returns it."""
+# The pool values AKS may not report truthfully while a cluster or pool is stopped.
+_POOL_COUNT_FIELDS = ("aks_pool_node_count", "aks_pool_min_count", "aks_pool_max_count")
+
+
+def pool_is_stopped(pool_json):
+    """True when the agentPool reports power state Stopped."""
+    props = (pool_json or {}).get("properties") or {}
+    return str((props.get("powerState") or {}).get("code") or "") == POWER_STOPPED
+
+
+def pool_values(pool_json, keep_counts=False):
+    """The POOL_FIELDS values for an agentPool as GET returns it.
+
+    ``keep_counts`` leaves the node count and autoscale range out, so a caller
+    writing the values keeps what the sub-resource already holds: AKS does not
+    say what it reports for them while a cluster is stopped.
+    https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/get
+    """
     props = pool_json.get("properties") or {}
     autoscale = bool(props.get("enableAutoScaling"))
     os_parts = [props.get("osType") or "Linux"]
     if props.get("osSKU"):
         os_parts.append(props["osSKU"])
-    return {
+    values = {
         "aks_pool_name": pool_json.get("name"),
         "aks_pool_mode": props.get("mode"),
         "aks_pool_vm_size": props.get("vmSize"),
@@ -930,6 +985,10 @@ def pool_values(pool_json):
         "aks_pool_power_state": (props.get("powerState") or {}).get("code"),
         "aks_resource_id": pool_json.get("id"),
     }
+    if keep_counts:
+        for key in _POOL_COUNT_FIELDS:
+            values.pop(key, None)
+    return values
 
 
 def pool_label(pool_json):
@@ -946,9 +1005,13 @@ def pool_label(pool_json):
     )
 
 
-def stamp_pool(sub_resource, pool_json):
-    """Write the pool's values onto its sub-resource; a value AKS no longer reports is cleared."""
-    for key, value in pool_values(pool_json).items():
+def stamp_pool(sub_resource, pool_json, keep_counts=False):
+    """Write the pool's values onto its sub-resource; a value AKS no longer reports is cleared.
+
+    The node count and autoscale range are left as they are when ``keep_counts``
+    is set or the pool itself is Stopped.
+    """
+    for key, value in pool_values(pool_json, keep_counts or pool_is_stopped(pool_json)).items():
         sub_resource.set_value_for_custom_field(key, None if value in (None, "") else value, ignore_none_value=True)
     sub_resource.save()
 
@@ -959,7 +1022,7 @@ def pool_sub_resources(resource):
     )
 
 
-def upsert_pool_sub_resource(resource, pool_json):
+def upsert_pool_sub_resource(resource, pool_json, keep_counts=False):
     """Create or refresh the AKS Node Pool sub-resource for one pool. Returns (sub, created)."""
     ensure_pool_fields()
     name = pool_json.get("name")
@@ -975,7 +1038,7 @@ def upsert_pool_sub_resource(resource, pool_json):
             blueprint=resource.blueprint,
             lifecycle="ACTIVE",
         )
-    stamp_pool(sub, pool_json)
+    stamp_pool(sub, pool_json, keep_counts)
     return sub, created
 
 
@@ -988,15 +1051,21 @@ def remove_pool_sub_resource(resource, pool_name):
     return removed
 
 
-def sync_pool_sub_resources(resource, pools):
-    """Make the AKS Node Pool sub-resources match ``pools``. Returns (created, updated, removed)."""
-    names = {p.get("name") for p in pools}
-    stale = pool_sub_resources(resource).exclude(name__in=names)
-    removed = stale.count()
-    stale.delete()
-    created = updated = 0
+def sync_pool_sub_resources(resource, pools, cluster_stopped=False):
+    """Make the AKS Node Pool sub-resources match ``pools``. Returns (created, updated, removed).
+
+    While the cluster is stopped AKS does not say what it reports for the
+    pools, so ``cluster_stopped`` keeps each sub-resource's last known node
+    counts and deletes no sub-resource the listing does not return.
+    """
+    created = updated = removed = 0
+    if not cluster_stopped:
+        names = {p.get("name") for p in pools}
+        stale = pool_sub_resources(resource).exclude(name__in=names)
+        removed = stale.count()
+        stale.delete()
     for pool in pools:
-        _, was_created = upsert_pool_sub_resource(resource, pool)
+        _, was_created = upsert_pool_sub_resource(resource, pool, keep_counts=cluster_stopped)
         created += int(was_created)
         updated += int(not was_created)
     return created, updated, removed
@@ -1380,3 +1449,901 @@ def now_utc():
 
 def to_json(value):
     return json.dumps(value, sort_keys=True)
+
+
+# ---------------------------------------------------------------------------
+# Power state and the stopped-cluster guard
+# ---------------------------------------------------------------------------
+# powerState.code is only Running or Stopped; provisioningState carries
+# Stopping and Starting while a stop or start is in flight. AKS accepts only
+# start and delete on a stopped cluster, so a day-2 action that would change
+# the cluster calls require_running first and fails with a plain sentence.
+# https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+# https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+
+# Provisioning states in which AKS takes a new operation on the cluster.
+_TERMINAL_STATES = ("succeeded", "failed", "canceled", "cancelled")
+# After a stop or start request is accepted, AKS may still report the old
+# state for a moment; a mismatch inside this many seconds is not yet a failure.
+_TRANSITION_GRACE_SECONDS = 60
+
+
+def _is_terminal(provisioning_state):
+    return str(provisioning_state or "").lower() in _TERMINAL_STATES
+
+
+def _provisioning_state(cluster_json):
+    return str(((cluster_json or {}).get("properties") or {}).get("provisioningState") or "")
+
+
+def power_state(cluster_json):
+    """properties.powerState.code of a managedCluster ('Running' or 'Stopped'), or ''."""
+    props = (cluster_json or {}).get("properties") or {}
+    return str((props.get("powerState") or {}).get("code") or "")
+
+
+def is_stopped(cluster_json):
+    return power_state(cluster_json) == POWER_STOPPED
+
+
+def stored_power_state(resource):
+    """The aks_power_state parameter CloudBolt last recorded, '' when unset."""
+    return str(resource.get_cf_values_as_dict().get("aks_power_state") or "")
+
+
+def _local_text(iso_utc, tz_name):
+    """'Mon 08:00 America/New_York' for an ISO UTC stamp."""
+    when = datetime.datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return f"{when.astimezone(ZoneInfo(tz_name)).strftime('%a %H:%M')} {tz_name}"
+
+
+def stopped_message(resource, cluster_json=None):
+    """Why the cluster is stopped and what to do, in one or two plain sentences. Never raises.
+
+    ``cluster_json`` (optional) is the cluster as AKS just reported it; without
+    it the stored power state is used.
+    """
+    name = getattr(resource, "name", "") or "cluster"
+    fallback = f"Cluster '{name}' is stopped. Run {POWER_ACTION_NAME} to start it."
+    try:
+        name = resource.get_cf_values_as_dict().get(AKS_MARKER_FIELD) or name
+        fallback = f"Cluster '{name}' is stopped. Run {POWER_ACTION_NAME} to start it."
+        status = power_schedule_status(resource, cluster_json=cluster_json)
+        if not status["stopped_by_schedule"]:
+            return fallback
+        if status["orphaned"]:
+            return (f"Cluster '{name}' was stopped by a power schedule that has since been removed, so "
+                    f"nothing will start it. Run {POWER_ACTION_NAME} to start it.")
+        if status["next_start_utc"]:
+            when = _local_text(status["next_start_utc"], status["timezone"])
+            return (f"Cluster '{name}' is stopped by its power schedule and starts again {when}. "
+                    f"To use it sooner, run {POWER_ACTION_NAME}.")
+        return (f"Cluster '{name}' is stopped by its power schedule, which has no later on time. "
+                f"Run {POWER_ACTION_NAME} to start it.")
+    except Exception as exc:  # noqa: BLE001 - a message builder must not hide the real failure
+        logger.warning("Could not build the stopped-cluster message: %s", exc)
+        return fallback
+
+
+def require_running(resource, cluster=None, cluster_json=None):
+    """The cluster's JSON when it is running; AKSStoppedError when it is stopped, stopping or starting.
+
+    ``cluster`` defaults to ``cluster_for_resource(resource)`` and the cluster
+    is read from AKS unless ``cluster_json`` is given. Other AKSErrors
+    propagate. AKS answers only start and delete on a stopped cluster.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    cluster = cluster or cluster_for_resource(resource)
+    if cluster_json is None:
+        cluster_json = cluster.get()
+    provisioning = _provisioning_state(cluster_json)
+    # A cluster that is starting still reports power state Stopped; say what is
+    # happening rather than that it is stopped.
+    if provisioning in ("Stopping", "Starting"):
+        raise AKSStoppedError(
+            f"Cluster '{cluster.name}' is {provisioning.lower()}; try again in a few minutes."
+        )
+    if is_stopped(cluster_json):
+        raise AKSStoppedError(stopped_message(resource, cluster_json))
+    return cluster_json
+
+
+# ---------------------------------------------------------------------------
+# Stop or start by hand
+# ---------------------------------------------------------------------------
+
+def _store(resource, **values):
+    """
+    Write cluster parameters (the power schedule fields) with
+    set_value_for_custom_field only. A custom field value is its own database
+    row attached to the resource, so no model save is needed; saving the
+    Resource here would rewrite every column from a copy that may be minutes
+    old and could undo an edit or delete made meanwhile. None or '' clears the
+    parameter.
+    """
+    ensure_schedule_fields()
+    for name, value in values.items():
+        if value in (None, ""):
+            resource.set_value_for_custom_field(name, None, ignore_none_value=True)
+        else:
+            resource.set_value_for_custom_field(name, value)
+
+
+def _saved_sizes(resource):
+    """The saved node pool sizes as a dict; an unreadable value counts as none."""
+    raw = resource.get_cf_values_as_dict().get(SCHEDULE_SAVED_SIZES_FIELD)
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_pool_sizes(resource, cluster):
+    """Remember each node pool's size just before a stop, from AKS. Best effort.
+
+    AKS does not say what agentPoolProfiles count reports while stopped, so
+    the sizes are read from the running cluster and kept on the resource: the
+    UI shows them as what the cluster returns with.
+    https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/list
+    """
+    try:
+        pools = cluster.list_pools()
+    except AKSError as exc:
+        logger.warning("Could not save the node pool sizes of %s before the stop: %s", cluster.name, exc)
+        return
+    sizes = {}
+    for pool in pools:
+        props = pool.get("properties") or {}
+        autoscale = bool(props.get("enableAutoScaling"))
+        sizes[pool.get("name")] = {
+            "count": props.get("count"),
+            "min": props.get("minCount") if autoscale else None,
+            "max": props.get("maxCount") if autoscale else None,
+            "mode": props.get("mode"),
+        }
+    _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(sizes)})
+
+
+def _refresh_after_power_change(resource, cluster, cluster_json, started, progress):
+    """Record what AKS reports after a stop or start (the shared tail of the manual and scheduled paths).
+
+    A start also registers the cluster again, because the API server address
+    may change, and refreshes the node pools; a stop keeps the pools' last
+    known counts. Each best-effort step reports and carries on.
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    # stamp_cluster saves the Resource; read it fresh so a long wait cannot write back a stale copy.
+    try:
+        resource.refresh_from_db()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not reload %s before recording its state: %s", resource, exc)
+    stamp_cluster(resource, cluster_json)
+    if started:
+        try:
+            register_orchestrator(resource, cluster, cluster_json.get("location") or "")
+        except Exception as exc:  # noqa: BLE001 - the cluster is up; discovery registers it later
+            progress(f"The cluster started, but CloudBolt could not register its API server yet: {exc}")
+    try:
+        pools = cluster.list_pools()
+        # A cluster always has a system pool, so an empty listing is not trusted to remove records.
+        if pools or not started:
+            sync_pool_sub_resources(resource, pools, cluster_stopped=not started)
+        else:
+            progress("AKS returned no node pools; the node pool records were left as they are.")
+    except AKSError as exc:
+        progress(f"Node pools were not refreshed: {exc}")
+    if started:
+        _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: "{}"})
+
+
+def set_cluster_power(resource, cluster, operation, progress=None, timeout=1800):
+    """Start or stop the cluster and wait. ``operation`` is 'start' or 'stop'. Returns the cluster JSON.
+
+    No-op when the cluster is already in that state. Before a stop the node
+    pool sizes are saved from AKS. A manual stop leaves aks_schedule_state
+    alone; a manual start sets it to on when a power schedule recorded one.
+    Raises AKSError when AKS refuses, the operation does not finish within
+    ``timeout`` seconds, or the power state did not change.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    progress = progress or set_progress
+    operation = str(operation or "").strip().lower()
+    if operation not in ("start", "stop"):
+        raise AKSError(f"The operation must be start or stop, not '{operation}'.")
+    stopping = operation == "stop"
+    want = POWER_STOPPED if stopping else POWER_RUNNING
+    transition = "Stopping" if stopping else "Starting"
+
+    current = cluster.get()
+    provisioning = _provisioning_state(current)
+    if provisioning == transition:
+        progress(f"Cluster '{cluster.name}' is already {transition.lower()}; waiting for it.")
+    elif not _is_terminal(provisioning):
+        raise AKSError(
+            f"Cluster '{cluster.name}' is {provisioning}; AKS runs one operation at a time. "
+            "Try again once it has finished."
+        )
+    elif power_state(current) == want:
+        progress(f"Cluster '{cluster.name}' is already {want.lower()}.")
+        stamp_cluster(resource, current)
+        return current
+    else:
+        if stopping:
+            _save_pool_sizes(resource, cluster)
+        progress(f"{transition} cluster '{cluster.name}'...")
+        resp = cluster.request_stop() if stopping else cluster.request_start()
+        cluster.arm.wait(resp, what=f"{transition} '{cluster.name}'", timeout=timeout)
+
+    deadline = time.time() + timeout
+    grace_until = time.time() + _TRANSITION_GRACE_SECONDS
+    while True:
+        current = cluster.get()
+        provisioning = _provisioning_state(current)
+        if _is_terminal(provisioning) and (power_state(current) == want or time.time() >= grace_until):
+            break
+        if time.time() >= deadline:
+            raise AKSError(f"Cluster '{cluster.name}' is still {provisioning} after {timeout // 60} minutes.")
+        time.sleep(POLL_SECONDS)
+    if power_state(current) != want:
+        raise AKSError(
+            f"Cluster '{cluster.name}' did not {operation}: provisioning state {provisioning}, "
+            f"power state {power_state(current) or 'unknown'}."
+        )
+
+    _refresh_after_power_change(resource, cluster, current, not stopping, progress)
+    if not stopping and resource.get_cf_values_as_dict().get(SCHEDULE_STATE_FIELD):
+        _store(resource, **{SCHEDULE_STATE_FIELD: "on"})
+    return current
+
+
+# ---------------------------------------------------------------------------
+# Default baseline
+# ---------------------------------------------------------------------------
+# What the EKS default add-ons set is covered on AKS by cluster properties:
+# the OIDC issuer and workload identity (the EKS Pod Identity agent's
+# counterpart) and the storage drivers (the EBS CSI driver's counterpart).
+# CoreDNS, Metrics Server, node problem detector and auto-repair are AKS
+# managed and have no property. No StorageClass is created: AKS creates its
+# built-in classes and reconciles them, so the default is read, not written.
+
+BASELINE_KEYS = ("oidc_issuer", "workload_identity", "disk_csi", "file_csi", "snapshot_controller")
+# (storageProfile key, baseline key); the driver is on when its key is absent
+# from the GET, because the REST default for each is true.
+_STORAGE_DRIVERS = (
+    ("diskCSIDriver", "disk_csi"),
+    ("fileCSIDriver", "file_csi"),
+    ("snapshotController", "snapshot_controller"),
+)
+DEFAULT_CLASS_ANNOTATION = "storageclass.kubernetes.io/is-default-class"
+
+
+def baseline_properties():
+    """The properties fragment the build merges into the create PUT.
+
+    https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster
+    https://learn.microsoft.com/en-us/azure/aks/csi-storage-drivers
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/create-or-update
+    """
+    return {
+        # https://learn.microsoft.com/en-us/azure/aks/use-oidc-issuer
+        "oidcIssuerProfile": {"enabled": True},
+        "securityProfile": {"workloadIdentity": {"enabled": True}},
+        # The REST default for these three is true, but the build sends them so
+        # the baseline does not depend on a default AKS may change.
+        "storageProfile": {
+            "diskCSIDriver": {"enabled": True},
+            "fileCSIDriver": {"enabled": True},
+            "snapshotController": {"enabled": True},
+        },
+    }
+
+
+def _driver_enabled(storage_profile, key):
+    entry = (storage_profile or {}).get(key)
+    if not isinstance(entry, dict) or "enabled" not in entry:
+        return True
+    return bool(entry["enabled"])
+
+
+def baseline_missing(cluster_json):
+    """Keys of the baseline settings that are not on in the cluster.
+
+    A storage driver whose key is absent counts as on (the REST default is
+    true); an absent OIDC issuer or workload identity counts as off.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+    """
+    props = (cluster_json or {}).get("properties") or {}
+    missing = []
+    if not (props.get("oidcIssuerProfile") or {}).get("enabled"):
+        missing.append("oidc_issuer")
+    if not ((props.get("securityProfile") or {}).get("workloadIdentity") or {}).get("enabled"):
+        missing.append("workload_identity")
+    storage = props.get("storageProfile") or {}
+    for key, name in _STORAGE_DRIVERS:
+        if not _driver_enabled(storage, key):
+            missing.append(name)
+    return missing
+
+
+def apply_baseline(cluster, progress=None):
+    """Turn on the baseline settings the cluster lacks, in one update. Returns (keys turned on, cluster JSON).
+
+    No PUT when nothing is missing. Turning on the OIDC issuer of an existing
+    cluster restarts its API server briefly and cannot be undone.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/create-or-update
+    https://learn.microsoft.com/en-us/azure/aks/use-oidc-issuer
+    https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster
+    https://learn.microsoft.com/en-us/azure/aks/csi-storage-drivers
+    """
+    progress = progress or set_progress
+    current = cluster.get()
+    missing = baseline_missing(current)
+    if not missing:
+        return [], current
+    if "oidc_issuer" in missing:
+        progress("Turning on the OIDC issuer restarts the API server briefly and cannot be undone.")
+    progress(f"Updating cluster '{cluster.name}': turning on {', '.join(missing)}...")
+
+    def mutate(props):
+        if "oidc_issuer" in missing:
+            props.setdefault("oidcIssuerProfile", {})["enabled"] = True
+        if "workload_identity" in missing:
+            props.setdefault("securityProfile", {}).setdefault("workloadIdentity", {})["enabled"] = True
+        storage = props.setdefault("storageProfile", {})
+        for key, name in _STORAGE_DRIVERS:
+            if name in missing:
+                storage.setdefault(key, {})["enabled"] = True
+
+    updated = cluster.update(mutate, what=f"Applying the baseline to '{cluster.name}'")
+    return missing, updated
+
+
+def _kubernetes_root(wrapper):
+    """The API server base URL of an orchestrator's wrapper, without the /api suffix (as aks_namespace does)."""
+    base = wrapper.get_clusterrole_url("v1", skip_base_url_version=True)
+    return base[: -len("/api")] if base.endswith("/api") else base
+
+
+def _describe_class(item):
+    """'default (disk.csi.azure.com, StandardSSD_LRS)' for a StorageClass object."""
+    parameters = item.get("parameters") or {}
+    sku = parameters.get("skuName") or parameters.get("skuname") or ""
+    detail = [item.get("provisioner") or ""] + ([sku] if sku else [])
+    return f"{(item.get('metadata') or {}).get('name')} ({', '.join(p for p in detail if p)})"
+
+
+def read_default_storage_class(resource):
+    """The cluster's default StorageClass as '<name> (<provisioner>, <sku>)', or None when none is marked.
+
+    Reads the cluster's StorageClasses through its CloudBolt container
+    orchestrator (the wrapper CloudBolt builds with the endpoint, credential
+    and SSL settings), and picks the class annotated
+    storageclass.kubernetes.io/is-default-class "true". Raises AKSError when
+    the API cannot be read, for example while the cluster is stopped.
+    https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/storage-class-v1/
+    https://kubernetes.io/docs/tasks/administer-cluster/change-default-storage-class/
+    https://learn.microsoft.com/en-us/azure/aks/concepts-storage
+    """
+    from containerorchestrators.kuberneteshandler.models import Kubernetes
+
+    orchestrator_id = resource.get_cf_values_as_dict().get(CLUSTER_ORCHESTRATOR_FIELD)
+    orchestrator = None
+    try:
+        if orchestrator_id not in (None, ""):
+            orchestrator = Kubernetes.objects.filter(id=int(str(orchestrator_id).strip())).first()
+    except (TypeError, ValueError):
+        orchestrator = None
+    if orchestrator is None:
+        raise AKSError(
+            f"Cluster '{resource.name}' has no container orchestrator, so its StorageClasses cannot be read. "
+            "Run the Azure Kubernetes Service blueprint's discovery."
+        )
+    try:
+        wrapper = orchestrator.get_api_wrapper()
+        response = wrapper.requests_get(f"{_kubernetes_root(wrapper)}/apis/storage.k8s.io/v1/storageclasses")
+        items = (response.json() or {}).get("items") or []
+    except Exception as exc:  # noqa: BLE001 - wrapper, network and JSON errors all mean "could not read"
+        raise AKSError(f"The cluster's StorageClasses could not be read: {exc}")
+    defaults = [
+        item for item in items
+        if str(((item.get("metadata") or {}).get("annotations") or {}).get(DEFAULT_CLASS_ANNOTATION)).lower() == "true"
+    ]
+    if not defaults:
+        return None
+    defaults.sort(key=lambda item: (item.get("metadata") or {}).get("name") or "")
+    return _describe_class(defaults[0])
+
+
+def stamp_default_storage_class(resource):
+    """Record the default StorageClass on the resource. Never raises; None when it could not be read.
+
+    A cluster with no class marked default clears the stored value and also
+    returns None.
+    """
+    try:
+        text = read_default_storage_class(resource)
+    except Exception as exc:  # noqa: BLE001 - recording this must never fail a build or an action
+        logger.warning("Could not read the default StorageClass of %s: %s", resource, exc)
+        return None
+    try:
+        ensure_cluster_fields()
+        resource.set_value_for_custom_field(DEFAULT_CLASS_FIELD, text, ignore_none_value=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not record the default StorageClass of %s: %s", resource, exc)
+    return text
+
+
+def baseline_rows(cluster_json, resource=None):
+    """Rows for the UI and for action output: [{"key", "label", "state", "detail", "docs"}].
+
+    state is on, off, managed or unknown.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+    """
+    props = (cluster_json or {}).get("properties") or {}
+    missing = set(baseline_missing(cluster_json))
+
+    def row(key, label, state, detail, docs):
+        return {"key": key, "label": label, "state": state, "detail": detail, "docs": docs}
+
+    def switch(key, label, detail_on, docs):
+        on = key not in missing
+        return row(key, label, "on" if on else "off", detail_on if on else "Not turned on", docs)
+
+    issuer = (props.get("oidcIssuerProfile") or {}).get("issuerURL") or "Turned on"
+    stored = ""
+    if resource is not None:
+        stored = str(resource.get_cf_values_as_dict().get(DEFAULT_CLASS_FIELD) or "")
+    dataplane = str((props.get("networkProfile") or {}).get("networkDataplane") or "").lower()
+    docs_aks = "https://learn.microsoft.com/en-us/azure/aks/"
+    return [
+        switch("oidc_issuer", "OIDC issuer", issuer, docs_aks + "use-oidc-issuer"),
+        switch("workload_identity", "Workload identity", "Turned on", docs_aks + "workload-identity-overview"),
+        switch("disk_csi", "Azure Disk CSI driver", "Turned on", docs_aks + "csi-storage-drivers"),
+        switch("file_csi", "Azure Files CSI driver", "Turned on", docs_aks + "csi-storage-drivers"),
+        switch("snapshot_controller", "Volume snapshot controller", "Turned on", docs_aks + "csi-storage-drivers"),
+        row("default_storage_class", "Default StorageClass", "on" if stored else "unknown",
+            stored or f"Not read yet. Run {BASELINE_ACTION_NAME}.", docs_aks + "concepts-storage"),
+        row("dns", "CoreDNS", "managed", "Managed by AKS", docs_aks + "support-policies"),
+        row("metrics_server", "Metrics Server", "managed", "Managed by AKS",
+            docs_aks + "use-metrics-server-vertical-pod-autoscaler"),
+        row("network", "Service routing", "managed",
+            "Cilium (no kube-proxy)" if dataplane == "cilium" else "kube-proxy, managed by AKS",
+            docs_aks + "azure-cni-powered-by-cilium"),
+        row("node_health", "Node problem detector and auto-repair", "managed", "Built in on Linux nodes",
+            docs_aks + "node-auto-repair"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: pure schedule maths (no Django)
+# ---------------------------------------------------------------------------
+# These are a copy of the same functions in shared_modules/SHM-uj1izdsm (AWS
+# EKS node groups) and should move to one shared schedule module when the
+# three Kubernetes blueprints are consolidated.
+#
+# A schedule is plain lists of (day_of_week, hour, time_slot) for "on" and
+# "off", day_of_week 0 = Monday .. 6 = Sunday, read in an IANA time zone, the
+# way CloudBolt's ScheduledTime rows hold it. Wall-clock times are converted
+# to UTC with zoneinfo, so a daylight-saving change moves the UTC instant and
+# not the local time. A local time that does not exist (the spring-forward
+# hour) lands one hour later; an ambiguous one (the fall-back hour) takes its
+# first occurrence.
+
+LOOKBACK_DAYS = 8
+LOOKAHEAD_DAYS = 8
+
+
+def schedule_events(on_times, off_times, tz_name, now_utc):
+    """
+    Every scheduled transition from LOOKBACK_DAYS before to LOOKAHEAD_DAYS
+    after now_utc, as a list of (utc datetime, "on" or "off") sorted by time.
+    now_utc must be timezone-aware.
+    """
+    tz = ZoneInfo(tz_name)
+    first_day = now_utc.astimezone(tz).date() - datetime.timedelta(days=LOOKBACK_DAYS)
+    events = []
+    for offset in range(LOOKBACK_DAYS + LOOKAHEAD_DAYS + 1):
+        day = first_day + datetime.timedelta(days=offset)
+        for kind, times in (("on", on_times), ("off", off_times)):
+            for day_of_week, hour, slot in times:
+                if int(day_of_week) != day.weekday():
+                    continue
+                local = datetime.datetime(day.year, day.month, day.day, int(hour), int(slot), tzinfo=tz)
+                events.append((local.astimezone(datetime.timezone.utc), kind))
+    events.sort()
+    return events
+
+
+def boundary_from_times(on_times, off_times, tz_name, now_utc):
+    """
+    The most recent transition at or before now_utc as ("on" or "off", utc
+    datetime), or None when there are no times. When an on and an off share an
+    instant, "on" wins (a cluster is not shut down by a clash).
+    """
+    past = [e for e in schedule_events(on_times, off_times, tz_name, now_utc) if e[0] <= now_utc]
+    if not past:
+        return None
+    when, kind = past[-1]
+    return kind, when
+
+
+def next_boundary_from_times(on_times, off_times, tz_name, now_utc):
+    """The next transition after now_utc as ("on" or "off", utc datetime), or None."""
+    future = [e for e in schedule_events(on_times, off_times, tz_name, now_utc) if e[0] > now_utc]
+    if not future:
+        return None
+    when, kind = future[0]
+    return kind, when
+
+
+def _iso(when):
+    return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: the cluster resource
+# ---------------------------------------------------------------------------
+
+RECURRING_JOB_NAME = "Stop and Start AKS Clusters on Power Schedule"
+SCHEDULE_STATE_FIELD = "aks_schedule_state"
+SCHEDULE_LAST_APPLIED_FIELD = "aks_schedule_last_applied"
+SCHEDULE_SAVED_SIZES_FIELD = "aks_schedule_saved_sizes"
+# A boundary is acted on only while it is at most this old, so a schedule set
+# in the evening does not stop the cluster at once, and a missed tick is
+# still caught by the next one.
+MAX_BOUNDARY_AGE = datetime.timedelta(minutes=60)
+
+SCHEDULE_FIELDS = [
+    (
+        SCHEDULE_STATE_FIELD,
+        "Power Schedule State",
+        "STR",
+        "on when the cluster runs, off when the power schedule stopped it; stopping and starting while "
+        "AKS carries out the change.",
+    ),
+    (
+        SCHEDULE_LAST_APPLIED_FIELD,
+        "Power Schedule Last Applied",
+        "STR",
+        "UTC time of the scheduled on or off the power schedule engine last acted on.",
+    ),
+    (
+        SCHEDULE_SAVED_SIZES_FIELD,
+        "Power Schedule Saved Sizes",
+        "TXT",
+        "Node pool sizes saved just before the power schedule stopped the cluster, as JSON; the cluster "
+        "returns with them at the next scheduled on.",
+    ),
+]
+
+
+def ensure_schedule_fields():
+    """Create the power schedule parameters on first use; visible, not order inputs."""
+    for name, label, cf_type, description in SCHEDULE_FIELDS:
+        CustomField.objects.get_or_create(
+            name=name,
+            defaults={
+                "label": label,
+                "type": cf_type,
+                "description": description,
+                "required": False,
+                "show_as_attribute": True,
+                "show_on_servers": False,
+            },
+        )
+
+
+def schedule_times(resource):
+    """(on_times, off_times, tz_name) of the resource's power schedule, times as (day, hour, slot)."""
+    on_rows = list(resource.power_on_scheduled_times.all())
+    off_rows = list(resource.power_off_scheduled_times.all())
+    on_times = [(r.day_of_week, r.hour, r.time_slot) for r in on_rows]
+    off_times = [(r.day_of_week, r.hour, r.time_slot) for r in off_rows]
+    rows = on_rows or off_rows
+    tz_name = rows[0].timezone if rows else None
+    return on_times, off_times, tz_name
+
+
+def schedule_boundary(resource, now_utc):
+    """
+    The most recent scheduled transition at or before now_utc (aware UTC) on
+    the resource's power schedule: ("on" or "off", utc datetime), or None when
+    it has no power schedule.
+    """
+    on_times, off_times, tz_name = schedule_times(resource)
+    if not tz_name:
+        return None
+    return boundary_from_times(on_times, off_times, tz_name, now_utc)
+
+
+def next_boundary(resource, now_utc):
+    """The next scheduled transition after now_utc: ("on" or "off", utc datetime), or None."""
+    on_times, off_times, tz_name = schedule_times(resource)
+    if not tz_name:
+        return None
+    return next_boundary_from_times(on_times, off_times, tz_name, now_utc)
+
+
+def scheduled_clusters():
+    """Active AKS cluster resources that have power on or off times, or a stop or start still in flight.
+
+    The Kubernetes Cluster resource type is shared with EKS and GKE, so only
+    resources carrying aks_cluster_name count. A cluster whose schedule was
+    removed while its stop or start was in flight stays in the list until
+    that finishes.
+    """
+    base = Resource.objects.filter(resource_type__name=CLUSTER_RESOURCE_TYPE, lifecycle="ACTIVE")
+    pending_ids = base.filter(
+        attributes__field__name=SCHEDULE_STATE_FIELD, attributes__str_value__in=("stopping", "starting"),
+    ).values_list("id", flat=True)
+    candidates = (
+        base.filter(
+            Q(power_on_scheduled_times__isnull=False)
+            | Q(power_off_scheduled_times__isnull=False)
+            | Q(id__in=list(pending_ids))
+        )
+        .distinct()
+        .order_by("name")
+    )
+    return [r for r in candidates if r.get_cf_values_as_dict().get(AKS_MARKER_FIELD)]
+
+
+def _blank_result(cluster, action="none", boundary=None):
+    return {
+        "cluster": cluster,
+        "action": action,
+        "boundary": boundary,
+        "changed": [],
+        "skipped": [],
+        "waiting": [],
+        "errors": [],
+    }
+
+
+def _is_gone(exc):
+    return exc.status_code == 404 and exc.code in GONE_ERROR_CODES
+
+
+def _finalize_power(plan, cluster_json, kind, progress):
+    """The cluster is in the state the schedule wanted: record it (the tail of a stop or start)."""
+    resource, cluster = plan["resource"], plan["cluster"]
+    _refresh_after_power_change(resource, cluster, cluster_json, kind == "on", progress)
+    values = {SCHEDULE_STATE_FIELD: kind}
+    if plan["stamp"]:
+        values[SCHEDULE_LAST_APPLIED_FIELD] = plan["stamp"]
+    _store(resource, **values)
+
+
+def start_power_schedule(resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE):
+    """
+    Phase one for a cluster: decide whether its latest scheduled transition is
+    due and, when it is, ask AKS to stop or start it without waiting. Returns
+    a plan for finish_power_schedules; plan["result"] is final when nothing
+    was due. Makes no ARM call unless something is due or in flight.
+
+    Due means the transition is at most `max_age` old and differs from the
+    aks_schedule_last_applied stamp. In flight means aks_schedule_state is
+    stopping or starting. A cluster already in the wanted power state is
+    recorded without a request; one with another operation running is listed
+    under waiting; a refused request is an error and nothing is stamped, so
+    the next run retries while the transition is inside max_age.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    progress = progress or set_progress
+    values = resource.get_cf_values_as_dict()
+    name = values.get(AKS_MARKER_FIELD) or resource.name
+    result = _blank_result(name)
+    plan = {"resource": resource, "result": result, "cluster": None, "kind": None, "stamp": None,
+            "issued_at": None}
+
+    state = values.get(SCHEDULE_STATE_FIELD) or ""
+    last_applied = values.get(SCHEDULE_LAST_APPLIED_FIELD) or ""
+    kind = stamp = None
+    due = False
+    try:
+        found = schedule_boundary(resource, now_utc)
+    except Exception as exc:  # noqa: BLE001 - a time zone name that is not IANA must not crash the run
+        found = None
+        result["errors"].append(f"{name}: the power schedule could not be read ({exc})")
+    if found is not None:
+        kind, when = found
+        stamp = _iso(when)
+        result["boundary"] = stamp
+        due = now_utc - when <= max_age and stamp != last_applied
+    pending = state in ("stopping", "starting")
+    if not due and not pending:
+        return plan
+    if due:
+        result["action"] = kind
+
+    try:
+        cluster = cluster_for_resource(resource)
+        current = cluster.get()
+    except AKSError as exc:
+        if pending and _is_gone(exc):
+            _store(resource, **{SCHEDULE_STATE_FIELD: None})
+            result["errors"].append(f"{name}: the cluster no longer exists in Azure")
+        else:
+            result["errors"].append(f"{name}: {exc}")
+        return plan
+    plan["cluster"] = cluster
+
+    if not due:
+        # A stop or start from an earlier run: follow it up.
+        plan["kind"] = "off" if state == "stopping" else "on"
+        return plan
+
+    want = POWER_STOPPED if kind == "off" else POWER_RUNNING
+    transition = "Stopping" if kind == "off" else "Starting"
+    provisioning = _provisioning_state(current)
+    if not _is_terminal(provisioning):
+        if provisioning == transition:
+            _store(resource, **{SCHEDULE_LAST_APPLIED_FIELD: stamp,
+                                SCHEDULE_STATE_FIELD: "stopping" if kind == "off" else "starting"})
+            plan.update(kind=kind, stamp=stamp)
+        else:
+            result["waiting"].append(f"{name} (another operation is in progress: {provisioning})")
+        return plan
+    if power_state(current) == want:
+        plan.update(stamp=stamp)
+        try:
+            _finalize_power(plan, current, kind, progress)
+        except Exception as exc:  # noqa: BLE001 - reported, retried on the next run
+            result["errors"].append(f"{name}: {exc}")
+        else:
+            result["skipped"].append(name)
+        return plan
+
+    try:
+        if kind == "off":
+            _save_pool_sizes(resource, cluster)
+            cluster.request_stop()
+        else:
+            cluster.request_start()
+    except AKSError as exc:
+        result["errors"].append(f"{name}: {exc}")
+        return plan
+    progress(f"Scheduled {kind}: {'stopping' if kind == 'off' else 'starting'} cluster '{name}'")
+    _store(resource, **{SCHEDULE_LAST_APPLIED_FIELD: stamp,
+                        SCHEDULE_STATE_FIELD: "stopping" if kind == "off" else "starting"})
+    plan.update(kind=kind, stamp=stamp, issued_at=time.time())
+    return plan
+
+
+def finish_power_schedules(plans, timeout=480, progress=None, poll_seconds=POLL_SECONDS):
+    """
+    Phase two for every plan from start_power_schedule: one loop reads each
+    cluster in flight until its provisioning state is terminal, with a single
+    deadline of `timeout` seconds for the whole run. A cluster in the wanted
+    power state is recorded (parameters, node pools, and for a start the
+    container orchestrator); one that is not is an error, and its boundary is
+    retried while it is inside the window. Clusters still stopping or starting
+    at the deadline are listed under "waiting"; their state stays stopping or
+    starting, so the next run follows them up. Returns the per-cluster result
+    dicts: {"cluster", "action", "boundary", "changed", "skipped", "waiting",
+    "errors"}.
+    https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    progress = progress or set_progress
+    deadline = time.time() + timeout
+    live = [p for p in plans if p["kind"] and p["cluster"] is not None]
+    while live:
+        still = []
+        for plan in live:
+            result = plan["result"]
+            name = result["cluster"]
+            kind = plan["kind"]
+            want = POWER_STOPPED if kind == "off" else POWER_RUNNING
+            try:
+                try:
+                    current = plan["cluster"].get()
+                except AKSError as exc:
+                    if _is_gone(exc):
+                        _store(plan["resource"], **{SCHEDULE_STATE_FIELD: None})
+                        result["errors"].append(f"{name}: the cluster no longer exists in Azure")
+                    else:
+                        result["errors"].append(f"{name}: could not read the cluster: {exc}")
+                    continue
+                provisioning = _provisioning_state(current)
+                if not _is_terminal(provisioning):
+                    still.append(plan)
+                    continue
+                power = power_state(current)
+                if power != want:
+                    # AKS may report the old state for a moment after accepting the request.
+                    issued = plan["issued_at"]
+                    if issued is not None and time.time() - issued < _TRANSITION_GRACE_SECONDS:
+                        still.append(plan)
+                        continue
+                    result["errors"].append(
+                        f"{name} did not {'stop' if kind == 'off' else 'start'}: provisioning state "
+                        f"{provisioning}, power state {power or 'unknown'}"
+                    )
+                    # Retry the boundary on the next run while it is inside the window.
+                    _store(plan["resource"], **{
+                        SCHEDULE_STATE_FIELD: "off" if power == POWER_STOPPED else "on",
+                        SCHEDULE_LAST_APPLIED_FIELD: None,
+                    })
+                    continue
+                _finalize_power(plan, current, kind, progress)
+                result["changed"].append(name)
+            except Exception as exc:  # noqa: BLE001 - one cluster must not lose the others' results
+                # The state stays stopping or starting, so the next run reads the cluster again.
+                result["errors"].append(f"{name}: {exc}")
+        live = still
+        if live:
+            if time.time() >= deadline:
+                break
+            progress(f"{len(live)} cluster(s) still stopping or starting", increment_tasks=1)
+            time.sleep(poll_seconds)
+
+    for plan in live:
+        plan["result"]["waiting"].append(plan["result"]["cluster"])
+    return [plan["result"] for plan in plans]
+
+
+def power_schedule_status(resource, now_utc=None, cluster_json=None):
+    """
+    What a UI or message shows about the cluster's power schedule; never
+    raises. Keys: has_schedule, timezone, state, last_applied, next_action,
+    next_time_utc and next_start_utc (ISO UTC; the latter is the next "on",
+    None when there is none), saved_sizes ({pool: {"count", "min", "max",
+    "mode"}}), engine_enabled (True or False for whether the RECURRING_JOB_NAME
+    recurring job exists and is enabled; None when that lookup failed),
+    power_state (from cluster_json when given, else the stored one), stopped,
+    stopped_by_schedule (stopped and the schedule stopped or is stopping it),
+    and orphaned (stopped by a schedule that has since been removed).
+    """
+    status = {
+        "has_schedule": False,
+        "timezone": None,
+        "state": None,
+        "last_applied": None,
+        "next_action": None,
+        "next_time_utc": None,
+        "next_start_utc": None,
+        "saved_sizes": {},
+        "engine_enabled": None,
+        "power_state": "",
+        "stopped": False,
+        "stopped_by_schedule": False,
+        "orphaned": False,
+    }
+    try:
+        now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+        values = resource.get_cf_values_as_dict()
+        on_times, off_times, tz_name = schedule_times(resource)
+        status["has_schedule"] = bool(tz_name)
+        status["timezone"] = tz_name
+        status["state"] = values.get(SCHEDULE_STATE_FIELD) or None
+        status["last_applied"] = values.get(SCHEDULE_LAST_APPLIED_FIELD) or None
+        status["saved_sizes"] = _saved_sizes(resource)
+        if tz_name:
+            upcoming = next_boundary_from_times(on_times, off_times, tz_name, now)
+            if upcoming:
+                status["next_action"], status["next_time_utc"] = upcoming[0], _iso(upcoming[1])
+            starts = [e for e in schedule_events(on_times, off_times, tz_name, now) if e[0] > now and e[1] == "on"]
+            if starts:
+                status["next_start_utc"] = _iso(starts[0][0])
+        current = power_state(cluster_json) if cluster_json is not None else str(values.get("aks_power_state") or "")
+        status["power_state"] = current
+        status["stopped"] = current == POWER_STOPPED
+        status["stopped_by_schedule"] = status["stopped"] and status["state"] in ("off", "stopping")
+        status["orphaned"] = status["stopped_by_schedule"] and not status["has_schedule"]
+    except Exception as exc:  # noqa: BLE001 - a status read must not break a page
+        logger.warning("power schedule status unavailable: %s", exc)
+    try:
+        from jobs.models import RecurringJob
+
+        status["engine_enabled"] = RecurringJob.objects.filter(name=RECURRING_JOB_NAME, enabled=True).exists()
+    except Exception as exc:  # noqa: BLE001
+        status["engine_enabled"] = None
+        logger.warning("could not look up the power schedule recurring job: %s", exc)
+    return status

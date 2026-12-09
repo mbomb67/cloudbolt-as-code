@@ -24,6 +24,12 @@
     --aks-bad: var(--bs-danger, #dc3545);
   }
   .aksx .aks-card { background: var(--aks-card); border: 1px solid var(--aks-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+  {# Content-width cards side by side, left-aligned #}
+  .aksx .aks-cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+  .aksx .aks-cards > .aks-card { flex: 0 1 auto; max-width: 100%; margin-bottom: 0; }
+  .aksx .aks-card-narrow { max-width: 760px; }
+  .aksx .aks-body { padding: 20px 24px; }
+  .aksx .aks-status { display: flex; flex-direction: column; gap: 16px; }
   .aksx .aks-flat { margin-bottom: 26px; }
   .aksx .aks-flat > .aks-hero-top { padding: 0; }
   .aksx .aks-flat > .aks-card-h { padding: 0 0 12px; border-bottom: 0; }
@@ -147,8 +153,9 @@
       $panel.load(url, function (response, status, xhr) {
         if (status === "error") {
           $panel.html('<div class="aks-card"><div class="aks-alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>Could not load this panel (HTTP ' + xhr.status + ').</div></div></div>');
-        } else if (window.c2 && c2.tooltips) {
-          c2.tooltips.init($panel);
+        } else {
+          if (window.c2 && c2.tooltips) { c2.tooltips.init($panel); }
+          $panel.trigger("aksx:loaded");
         }
       });
     }

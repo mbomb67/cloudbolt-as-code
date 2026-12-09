@@ -1,0 +1,96 @@
+{% load i18n %}
+{% if error %}
+<div class="aks-card">
+  {% include "azure_aks_cluster/templates/_alert.html" %}
+</div>
+{% else %}
+
+{% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
+
+{% if has_schedule and engine_missing %}
+<div class="aks-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="aks-banner-body">
+    <div class="aks-banner-t">{% trans "This schedule is not being applied" %}</div>
+    <div class="aks-banner-s">
+      {% blocktrans with job=job_name %}The recurring job "{{ job }}" is missing or disabled, so nothing will stop or start the cluster. An administrator can enable it under Admin &gt; Recurring Jobs.{% endblocktrans %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="aks-cards">
+  <div class="aks-card">
+    <div class="aks-card-h">
+      <span class="aks-card-t">{% trans "Schedule" %}</span>
+      <div class="aks-card-tools">
+        {% if edit_url %}
+        <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+          <i class="bi bi-pencil" aria-hidden="true"></i>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="aks-body">
+      {% if has_schedule %}
+        <input type="hidden" data-aks-ps-envelope value="{{ envelope }}">
+        <div data-aks-ps-summary></div>
+        <div class="aks-hint">{% blocktrans with tz=timezone %}All times are in the {{ tz }} time zone.{% endblocktrans %}</div>
+      {% else %}
+        <div class="v">{% trans "No power schedule set" %}</div>
+        {% if edit_url %}<div class="aks-hint">{% trans "Use the pencil above to add one." %}</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="aks-card">
+    <div class="aks-card-h"><span class="aks-card-t">{% trans "Status" %}</span></div>
+    <div class="aks-body aks-status">
+      <div>
+        <div class="k">{% trans "Cluster power state" %}</div>
+        <div class="v">{% include "azure_aks_cluster/templates/_pill.html" with p=power %}</div>
+        {% if power_hint %}<div class="aks-hint">{{ power_hint }}</div>{% endif %}
+      </div>
+      <div>
+        <div class="k">{% trans "Schedule state" %}</div>
+        <div class="v">{{ state_text }}</div>
+        {% if last_applied %}<div class="aks-hint">{% trans "Last change applied" %} {{ last_applied }}</div>{% endif %}
+      </div>
+      <div>
+        <div class="k">{% trans "Next change" %}</div>
+        <div class="v">{% if next %}<span>{{ next }}</span>{% else %}<span class="aks-muted">&mdash;</span>{% endif %}</div>
+      </div>
+      {% if returns %}
+      <div>
+        <div class="k">{% trans "Node pools that return at start (nodes)" %}</div>
+        <div class="v">{{ returns|join:", " }}</div>
+      </div>
+      {% endif %}
+      <div>
+        <div class="k">{% trans "Recurring job" %}</div>
+        <div class="v">
+          {% if engine_enabled %}
+            <span class="aks-pill aks-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Enabled" %}</span>
+          {% elif engine_enabled is None %}
+            <span class="aks-pill"><i class="bi bi-question-circle" aria-hidden="true"></i> {% trans "Unknown" %}</span>
+          {% else %}
+            <span class="aks-pill aks-pill-warn"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {% trans "Missing or disabled" %}</span>
+          {% endif %}
+        </div>
+        <div class="aks-hint">{{ job_name }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="aks-card aks-card-narrow">
+  <div class="aks-card-h"><span class="aks-card-t">{% trans "What the schedule does" %}</span></div>
+  <ul class="aks-steps">
+    <li>{% trans "At an off time the whole cluster is stopped, the control plane and every node pool. Pods stop and the nodes stop billing." %}</li>
+    <li>{% trans "At an on time the cluster is started and the node pools return with the sizes they had. Standalone pods do not come back." %}</li>
+    <li>{% trans "While the cluster is stopped the Kubernetes API is unavailable, so the tabs that read it and the day-2 actions do not work." %}</li>
+    <li>{% trans "A manual start lasts until the next scheduled off." %}</li>
+    <li>{% trans "Leave at least 30 minutes between an off and the next on." %}</li>
+  </ul>
+</div>
+{% endif %}

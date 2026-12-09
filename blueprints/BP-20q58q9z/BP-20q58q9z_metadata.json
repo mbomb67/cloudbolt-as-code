@@ -75,7 +75,7 @@
             "sequence": 0
         }
     ],
-    "last_updated": "2026-10-19",
+    "last_updated": "2026-12-09",
     "management_actions": [
         {
             "dependencies": {
@@ -83,6 +83,20 @@
             },
             "enabled": true,
             "label": "Upgrade AKS Version"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-rvo0g9lq"
+            },
+            "enabled": true,
+            "label": "Start or Stop AKS Cluster"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-nekzwaoz"
+            },
+            "enabled": true,
+            "label": "Apply AKS Cluster Baseline"
         },
         {
             "dependencies": {

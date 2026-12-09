@@ -3,7 +3,11 @@
 <div class="aks-card">
   {% include "azure_aks_cluster/templates/_alert.html" %}
 </div>
+{% elif notice_only %}
+{% include "azure_aks_cluster/templates/_notice.html" %}
 {% else %}
+
+{% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
 
 {# ── Where the namespace lives ── #}
 <div class="aks-card">
