@@ -538,6 +538,45 @@ def install_default_addons(resource, adopt_networking=True, progress=None):
     return installed, failed
 
 
+RETRY_HINT = "Run Install AWS EKS Cluster Add-ons on the cluster to try again."
+
+
+def _resolve_resource(job, resource, kwargs):
+    """Accept the resource from any of the slots CloudBolt may use."""
+    if resource is not None:
+        return resource
+    if kwargs.get("resource") is not None:
+        return kwargs["resource"]
+    for candidate in kwargs.get("resources") or []:
+        if candidate is not None:
+            return candidate
+    if job is not None:
+        return job.resource_set.first()
+    return None
+
+
+def run_install_step(job, resource, kwargs, adopt_networking=True):
+    """The build item and the action: returns (status, output, errors).
+
+    SUCCESS when every default add-on is in place, WARNING when any failed.
+    Never FAILURE and never raises: the cluster itself is built, and a FAILURE
+    from a build item fails the whole order.
+    """
+    try:
+        resource = _resolve_resource(job, resource, kwargs or {})
+        if resource is None:
+            return "WARNING", "", f"The add-ons were not installed: no cluster resource was supplied. {RETRY_HINT}"
+        installed, failed = install_default_addons(resource, adopt_networking=adopt_networking)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Add-on install failed")
+        return "WARNING", "", f"The add-ons were not installed: {_readable(exc)}. {RETRY_HINT}"
+    output = ("In place: " + ", ".join(installed) + ".") if installed else ""
+    if not failed:
+        return "SUCCESS", output, ""
+    problems = "; ".join(f"{name}: {reason}" for name, reason in failed.items())
+    return "WARNING", output, f"Not installed: {problems}. {RETRY_HINT}"
+
+
 # ---------------------------------------------------------------------------
 # Overview for the UI
 # ---------------------------------------------------------------------------

@@ -12,8 +12,16 @@ a warning so the order still completes; Install AWS EKS Cluster Add-ons
 Entry point: run(job, resource, **kwargs) -> (status, output_msg, error_msg)
 """
 
-from shared_modules import eks_addons
-
-
 def run(job, resource=None, **kwargs):
-    return eks_addons.run_install_step(job, resource, kwargs, adopt_networking=True)
+    # The cluster is already built here, and a FAILURE from a build item fails the whole order, so
+    # nothing may escape as an exception: a missing or broken shared module is a warning too.
+    try:
+        from shared_modules import eks_addons
+
+        return eks_addons.run_install_step(job, resource, kwargs, adopt_networking=True)
+    except Exception as exc:  # noqa: BLE001
+        return (
+            "WARNING",
+            "",
+            f"The cluster add-ons were not installed: {exc}. Run Install AWS EKS Cluster Add-ons on the cluster to try again.",
+        )
