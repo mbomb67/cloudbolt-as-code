@@ -205,6 +205,12 @@
             "show_on_servers": true,
             "type": "DT",
             "value_pattern_string": null
+        },
+        {
+            "constraints": "Unconstrained",
+            "destination": "Resource",
+            "name": "power_schedule",
+            "options": []
         }
     ],
     "resource_name_template": null,
