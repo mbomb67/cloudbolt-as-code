@@ -1,17 +1,18 @@
-{% load i18n %}
+{% load i18n helper_tags tag_tags %}
 {% comment %}
-  Workspace tab of a Notebook Workspace. Styles are inline and theme-safe:
-  tokens derive from --bs-body-color / --bs-primary like CloudBolt's own pages,
-  so Branded Themes and dark mode re-theme the tab. The summary card is set
-  off from the tab by a 6% overlay of the text color and a 20% border (never
-  opacity), takes the width its content needs and sits at the left; the
-  collaborators table is unframed. Class names carry an nbw- prefix.
+  Workspace tab of a Notebook Workspace, in the built-in Overview tab's place.
+  Same layout as the EKS, AKS, GKE, OpenShift and HCP Terraform tabs: a flat
+  page header, then what Overview held about the resource in one row (owner
+  and group link to their pages when the viewer may open them), then the
+  workspace's own facts and actions, then the unframed collaborators table.
+  Styles are inline and theme-safe: tokens derive from --bs-body-color /
+  --bs-primary like CloudBolt's own pages, so Branded Themes and dark mode
+  re-theme the tab (colors come from a transparent overlay, never opacity).
+  Class names carry an nbw- prefix.
 {% endcomment %}
 <style>
   .nbwx {
     --nbw-muted: color-mix(in srgb, var(--bs-body-color, #212529) 72%, var(--surface, #fff));
-    --nbw-card: color-mix(in srgb, var(--bs-body-color, #212529) 6%, transparent);
-    --nbw-line: color-mix(in srgb, var(--bs-body-color, #212529) 20%, transparent);
     --nbw-rule: color-mix(in srgb, var(--bs-body-color, #212529) 13%, transparent);
     --nbw-primary: var(--bs-primary, #0d6efd);
     --nbw-ok: var(--bs-success, #198754);
@@ -19,13 +20,21 @@
     --nbw-warn-text: color-mix(in srgb, var(--bs-warning, #ffc107) 55%, var(--bs-body-color, #212529));
     --nbw-bad: var(--bs-danger, #dc3545);
   }
-  .nbwx .nbw-card { display: inline-block; max-width: 100%; background: var(--nbw-card); border: 1px solid var(--nbw-line); border-radius: 12px; padding: 20px 24px; margin-bottom: 26px; }
-  .nbwx .nbw-head { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .nbwx .nbw-flat { margin-bottom: 26px; }
+  .nbwx .nbw-hero-top { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
   .nbwx .nbw-eyebrow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--nbw-muted); }
   .nbwx .nbw-eyebrow .bi { font-size: 14px; color: var(--nbw-primary); }
-  .nbwx .nbw-title { font-size: 24px; font-weight: 800; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+  .nbwx .nbw-title { font-size: 27px; font-weight: 800; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+  .nbwx .nbw-sub { font-size: 13.5px; font-weight: 600; color: var(--nbw-muted); margin-top: 6px; }
   .nbwx .nbw-tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .nbwx .nbw-facts { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 16px; }
+  .nbwx .nbw-facts { display: flex; flex-wrap: wrap; gap: 10px 36px; margin-top: 16px; }
+  .nbwx .nbw-facts > div { min-width: 0; }
+  {# The CloudBolt facts stay on one row; a long label list scrolls the row sideways on a narrow page. #}
+  .nbwx .nbw-facts-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 14px; border-bottom: 1px solid var(--nbw-rule); }
+  .nbwx .nbw-facts-row > div { flex: 0 0 auto; }
+  .nbwx .nbw-facts-row .v { white-space: nowrap; }
+  .nbwx .nbw-labels { display: flex; align-items: center; gap: 6px; }
+  .nbwx .nbw-labels .cb-tag { margin: 0; }
   .nbwx .k { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--nbw-muted); margin-bottom: 3px; }
   .nbwx .v { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
   .nbwx .nbw-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--bs-body-color, #212529) 7%, transparent); color: color-mix(in srgb, var(--bs-body-color, #212529) 78%, transparent); }
@@ -45,19 +54,14 @@
 </style>
 
 <div class="nbwx">
-  {% if error %}
-  <div class="nbw-alert" role="alert">
-    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
-    <div>{{ error }}{% if stale %} {% trans "Showing the values last stored on the resource." %}{% endif %}</div>
-  </div>
-  {% endif %}
-
-  {% if state_text %}
-  <div class="nbw-card">
-    <div class="nbw-head">
+  {% if show_facts %}
+  {# ── Page header ── #}
+  <div class="nbw-flat">
+    <div class="nbw-hero-top">
       <div>
         <div class="nbw-eyebrow"><i class="bi bi-journal-code" aria-hidden="true"></i> {% trans "Notebook workspace" %}</div>
         <div class="nbw-title">{{ title }}</div>
+        {% if hub_label %}<div class="nbw-sub">{{ hub_label }}</div>{% endif %}
       </div>
       <div class="nbw-tools">
         {% if open_url %}
@@ -68,13 +72,36 @@
       </div>
     </div>
 
+    {# ── What the built-in Overview tab held, in one row ── #}
+    <div class="nbw-facts nbw-facts-row">
+      <div><div class="k">{% trans "Owner" %}</div><div class="v">{{ resource.owner|link_or_label:profile }}</div></div>
+      <div><div class="k">{% trans "Group" %}</div><div class="v">{{ resource.group|link_or_label:profile }}</div></div>
+      <div><div class="k">{% trans "Status" %}</div><div class="v">{{ resource.get_lifecycle_display }}</div></div>
+      <div><div class="k">{% trans "Installed" %}</div><div class="v">{{ resource.created|how_long_ago }}</div></div>
+      <div>
+        <div class="k">{% trans "Labels" %}</div>
+        <div class="v nbw-labels">
+          {% for tag in resource.tags.all %}{{ tag|tag }}{% empty %}<span class="nbw-empty">{% trans "None" %}</span>{% endfor %}
+          {% if labels_url %}<a href="{{ labels_url }}" class="open-dialog" title="{% trans 'Edit labels' %}" aria-label="{% trans 'Edit labels' %}"><i class="bi bi-pencil-fill" aria-hidden="true"></i></a>{% endif %}
+        </div>
+      </div>
+      {% if rate_display %}
+      <div><div class="k">{% trans "Rate" %}</div><div class="v">{{ rate_display }}</div></div>
+      {% endif %}
+      {% if resource.parent_resource %}
+      <div><div class="k">{{ resource.parent_resource.resource_type.label }}</div><div class="v">{{ resource.parent_resource|link_or_label:profile }}</div></div>
+      {% endif %}
+    </div>
+
+    {# ── The workspace on the hub ── #}
+    {% if state_text %}
     <div class="nbw-facts">
       <div>
         <div class="k">{% trans "State" %}</div>
         <div class="v"><span class="nbw-pill nbw-pill-{{ state_style }}">{{ state_text }}</span></div>
       </div>
       <div><div class="k">{% trans "Size" %}</div><div class="v">{{ size_text|default:"-" }}</div></div>
-      <div><div class="k">{% trans "Owner" %}</div><div class="v">{{ owner|default:"-" }}</div></div>
+      <div><div class="k">{% trans "Hub username" %}</div><div class="v">{{ owner|default:"-" }}</div></div>
       <div><div class="k">{% trans "Workspace" %}</div><div class="v">{{ workspace_name|default:"-" }}</div></div>
       {% if started %}<div><div class="k">{% trans "Started" %}</div><div class="v">{{ started }}</div></div>{% endif %}
       {% if last_activity %}<div><div class="k">{% trans "Last activity" %}</div><div class="v">{{ last_activity }}</div></div>{% endif %}
@@ -89,8 +116,18 @@
       {% if remove_url %}<a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ remove_url }}"><i class="bi bi-person-dash" aria-hidden="true"></i> {% trans "Remove collaborator" %}</a>{% endif %}
     </div>
     {% endif %}
+    {% endif %}
   </div>
+  {% endif %}
 
+  {% if error %}
+  <div class="nbw-alert" role="alert">
+    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+    <div>{{ error }}{% if stale %} {% trans "Showing the values last stored on the resource." %}{% endif %}</div>
+  </div>
+  {% endif %}
+
+  {% if state_text %}
   <div>
     <h2 class="nbw-h">{% trans "Collaborators" %}</h2>
     {% if collaborators %}
