@@ -1,0 +1,106 @@
+{% load i18n %}
+{% if error %}
+<div class="gke-card">
+  {% include "google_gke_cluster/templates/_alert.html" %}
+</div>
+{% else %}
+
+{% if orphaned_off %}
+<div class="gke-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="gke-banner-body">
+    <div class="gke-banner-t">{{ orphaned_text }}</div>
+  </div>
+</div>
+{% endif %}
+
+{% if has_schedule and engine_missing %}
+<div class="gke-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="gke-banner-body">
+    <div class="gke-banner-t">{% trans "This schedule is not being applied" %}</div>
+    <div class="gke-banner-s">
+      {% blocktrans with job=job_name %}The recurring job "{{ job }}" is missing or disabled, so the node pools keep their current size. An administrator can enable it under Admin &gt; Recurring Jobs.{% endblocktrans %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="gke-ps">
+<div class="gke-ps-block">
+<div class="gke-ps-top">
+  <div class="gke-card">
+    <div class="gke-card-h">
+      <span class="gke-card-t">{% trans "Schedule" %}</span>
+      <div class="gke-card-tools">
+        {% if edit_url %}
+        <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+          <i class="bi bi-pencil" aria-hidden="true"></i>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="gke-body">
+      {% if has_schedule %}
+        <input type="hidden" data-gke-ps-envelope value="{{ envelope }}">
+        <div data-gke-ps-summary></div>
+        <div class="gke-hint">{% blocktrans with tz=timezone %}All times are in the {{ tz }} time zone.{% endblocktrans %}</div>
+      {% else %}
+        <div class="v">{% trans "No power schedule set" %}</div>
+        {% if edit_url %}<div class="gke-hint">{% trans "Use the pencil above to add one." %}</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if status %}
+  <div class="gke-card">
+    <div class="gke-card-h"><span class="gke-card-t">{% trans "Status" %}</span></div>
+    <div class="gke-body gke-status">
+      <div>
+        <div class="k">{% trans "Now" %}</div>
+        <div class="v">
+          {% if status.scaled %}
+            <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
+          {% else %}
+            <i class="bi bi-check-circle-fill gke-ok-icon" aria-hidden="true"></i>
+          {% endif %}
+          <span>{{ status.text }}</span>
+        </div>
+        {% if status.last_applied %}<div class="gke-hint">{% trans "Last change applied" %} {{ status.last_applied }}</div>{% endif %}
+        {% if status.saved %}<div class="gke-hint">{% trans "Sizes saved for the next start (per zone)" %}: {{ status.saved|join:", " }}</div>{% endif %}
+      </div>
+      <div>
+        <div class="k">{% trans "Next change" %}</div>
+        <div class="v">{% if status.next %}<span>{{ status.next }}</span>{% else %}<span class="gke-muted">&mdash;</span>{% endif %}</div>
+      </div>
+      <div class="gke-status-pair">
+        <div><div class="k">{% trans "Hours on per week" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off per week" %}</div><div class="v">{{ hours.off }}</div></div>
+      </div>
+    </div>
+  </div>
+  {% elif hours and has_schedule %}
+  <div class="gke-card">
+    <div class="gke-card-h"><span class="gke-card-t">{% trans "Per week" %}</span></div>
+    <div class="gke-body gke-status">
+      <div class="gke-status-pair">
+        <div><div class="k">{% trans "Hours on" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off" %}</div><div class="v">{{ hours.off }}</div></div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="gke-card gke-ps-help">
+  <div class="gke-card-h"><span class="gke-card-t">{% trans "What the schedule does" %}</span></div>
+  <ul class="gke-steps">
+    <li>{% trans "At an off time every node pool is scaled to zero and all pods stop." %}</li>
+    <li>{% trans "At an on time the previous sizes are restored, and pods owned by Deployments, StatefulSets and DaemonSets start again. Standalone pods and running jobs do not come back." %}</li>
+    <li>{% trans "The GKE cluster management fee, disks and load balancers keep billing while the node pools are at zero." %}</li>
+    <li>{% trans "A manual scale-up outside hours stays until the next scheduled change." %}</li>
+  </ul>
+</div>
+</div>
+</div>
+{% endif %}

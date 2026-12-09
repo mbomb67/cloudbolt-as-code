@@ -1,10 +1,11 @@
 {
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-4yw92b8x"
+            "shared_modules/SHM-4yw92b8x",
+            "shared_modules/SHM-h95djet7"
         ]
     },
-    "description": "Deletes the GKE cluster with its CloudBolt container orchestrator, environment, and node pool sub-resources, refusing while namespace landing zones remain.",
+    "description": "Deletes the GKE cluster with its load balancer Services, the persistent disks it provisioned, its CloudBolt container orchestrator, environment, and node pool sub-resources, refusing while namespace landing zones remain.",
     "id": "OHK-y9wx9bga",
     "last_updated": "2026-10-21",
     "max_retries": 0,
