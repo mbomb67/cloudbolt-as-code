@@ -3,13 +3,14 @@
         "blueprints/BP-r5apcf7e",
         "blueprints/BP-e4c0q58z",
         "extensions/XUI-8a1jocmr",
-        "extensions/XUI-wyauaxbl"
+        "extensions/XUI-wyauaxbl",
+        "recurring_jobs/RJB-fjj1ufiu"
     ],
-    "description": "Provisions AWS EKS clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, and the StormForge tabs for clusters running the StormForge agent.",
+    "description": "Provisions AWS EKS clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, and the StormForge tabs for clusters running the StormForge agent, and the recurring job that applies cluster power schedules.",
     "id": "PKG-bo8ensty",
-    "last_updated": "2026-11-09",
+    "last_updated": "2026-12-09",
     "metadata_version": "2026.1.0",
     "minimum_version_required": "",
     "name": "AWS EKS",
-    "version": "1.1.0"
+    "version": "1.2.0"
 }

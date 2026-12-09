@@ -83,6 +83,11 @@
             "value_pattern_string": null
         }
     ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-uj1izdsm"
+        ]
+    },
     "description": "Changes a managed node group's minimum, maximum, and desired node counts, waits for AWS to apply them, and refreshes the node group sub-resource.",
     "id": "OHK-x1984ik1",
     "max_retries": 0,

@@ -19,6 +19,16 @@ both create a node group the same way:
       returns a note instead of raising when they are late.
   AMI_FAMILIES
       The EKS-optimized AMI families the order forms offer.
+  scale_nodegroup(client, cluster_resource, cluster_name, nodegroup_name,
+                  min_size, max_size, desired_size, progress=None, timeout=1800)
+      Applies a scaling configuration, waits for the update, and refreshes the
+      node group's sub-resource (Scale AWS EKS Nodegroup and the power schedule).
+  schedule_boundary / next_boundary / start_power_schedule /
+  finish_power_schedules / apply_power_schedule / power_schedule_status
+      Make an EKS cluster follow CloudBolt's power schedule: node groups scale
+      to zero at the scheduled off and return to their saved sizes at the
+      scheduled on. The recurring job Scale AWS EKS Node Groups on Power
+      Schedule (RECURRING_JOB_NAME) calls apply_power_schedule.
 
 The two plugins keep separate inputs because one plugin bound to both a
 resource action and a blueprint build item shares its input defaults between
@@ -34,6 +44,8 @@ this file and syncing, restart CloudBolt for the change to take effect.
 
 import json
 import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from botocore.exceptions import ClientError
 
@@ -482,3 +494,586 @@ def add_nodegroup(
     create_nodegroup_subresource(resource, nodegroup, job.owner if job else resource.owner)
     set_progress(f"Node group {nodegroup_name} is ACTIVE with {desired_size} node(s)")
     return nodegroup
+
+
+# ---------------------------------------------------------------------------
+# Scaling a node group
+# ---------------------------------------------------------------------------
+
+SCALE_POLL_SECONDS = 15
+SCALE_TIMEOUT_SECONDS = 1800
+
+
+class NodegroupBusyError(RuntimeError):
+    """EKS refused the change because another update is running on the node group."""
+
+
+def get_eks_client(resource):
+    """
+    EKS client for the cluster's account and region: the environment the
+    cluster was ordered into (env_id), or the handler and region the build
+    and discovery plugins store on the resource (aws_rh_id, aws_region).
+    """
+    from resourcehandlers.aws.models import AWSHandler
+
+    values = resource.get_cf_values_as_dict()
+    env_id = values.get("env_id")
+    if env_id:
+        env = Environment.objects.get(id=int(str(env_id).strip()))
+        rh = env.resource_handler.cast()
+        return rh.get_boto3_client(env.aws_region, "eks")
+    rh = AWSHandler.objects.get(id=int(str(values["aws_rh_id"]).strip()))
+    return rh.get_boto3_client(values["aws_region"], "eks")
+
+
+def list_nodegroups(client, cluster):
+    """
+    Every managed node group in the cluster. The API pages with nextToken.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_ListNodegroups.html
+    """
+    names = []
+    token = None
+    while True:
+        params = {"clusterName": cluster}
+        if token:
+            params["nextToken"] = token
+        page = client.list_nodegroups(**params)
+        names.extend(page.get("nodegroups", []))
+        token = page.get("nextToken")
+        if not token:
+            break
+    return sorted(names)
+
+
+def refresh_nodegroup_subresource(cluster_resource, nodegroup_name, nodegroup, progress=None):
+    """Copy the node group's scaling and status onto its eks_nodegroup sub-resource, when one exists."""
+    progress = progress or set_progress
+    scaling = nodegroup.get("scalingConfig", {})
+    sub_resource = Resource.objects.filter(
+        parent_resource=cluster_resource,
+        resource_type__name=NODEGROUP_RESOURCE_TYPE,
+        name=nodegroup_name,
+        lifecycle="ACTIVE",
+    ).first()
+    if sub_resource is None:
+        progress(
+            f"No eks_nodegroup sub-resource is named {nodegroup_name}; run "
+            "List AWS EKS Nodegroup to create it."
+        )
+        return False
+    # Custom field values are separate rows: no Resource.save(), which would
+    # rewrite every column from a copy that may be stale after a long wait.
+    for field, value in (
+        ("eks_nodegroup_node_min_size", scaling.get("minSize")),
+        ("eks_nodegroup_node_max_size", scaling.get("maxSize")),
+        ("eks_nodegroup_desired_size", scaling.get("desiredSize")),
+        ("eks_nodegroup_resource_status", nodegroup.get("status")),
+    ):
+        if value is not None:
+            sub_resource.set_value_for_custom_field(field, value)
+    return True
+
+
+def scale_nodegroup(
+    client,
+    cluster_resource,
+    cluster_name,
+    nodegroup_name,
+    min_size,
+    max_size,
+    desired_size,
+    progress=None,
+    timeout=SCALE_TIMEOUT_SECONDS,
+):
+    """
+    Apply a scaling configuration to a managed node group, wait for the update
+    AWS returns to finish, and refresh the node group's eks_nodegroup
+    sub-resource. Returns the node group's scalingConfig as AWS then reports
+    it. Raises NodegroupBusyError when another update is running on the node
+    group and RuntimeError for any other failure, including a wait longer
+    than `timeout` seconds.
+
+    minSize and desiredSize may be 0; maxSize must be at least 1. Lowering
+    desiredSize terminates nodes immediately.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_NodegroupScalingConfig.html
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
+    """
+    progress = progress or set_progress
+    wanted = {
+        "minSize": int(min_size),
+        "maxSize": int(max_size),
+        "desiredSize": int(desired_size),
+    }
+    try:
+        update = client.update_nodegroup_config(
+            clusterName=cluster_name, nodegroupName=nodegroup_name, scalingConfig=wanted
+        )["update"]
+    except ClientError as err:
+        code = err.response.get("Error", {}).get("Code", "")
+        if code == "ResourceInUseException":
+            raise NodegroupBusyError(
+                f"Node group {nodegroup_name} already has an update in progress: {err}"
+            )
+        raise RuntimeError(f"EKS refused the scaling change for {nodegroup_name}: {err}")
+
+    # Track the update AWS returned; its status is InProgress, Failed,
+    # Cancelled, or Successful.
+    # https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeUpdate.html
+    deadline = time.time() + timeout
+    while update["status"] == "InProgress":
+        if time.time() >= deadline:
+            raise RuntimeError(
+                f"Node group {nodegroup_name} update {update['id']} was still InProgress "
+                f"after {timeout // 60} minutes."
+            )
+        progress(
+            f'Node group "{nodegroup_name}" update {update["id"]} is {update["status"]}',
+            increment_tasks=1,
+        )
+        time.sleep(SCALE_POLL_SECONDS)
+        update = client.describe_update(
+            name=cluster_name, nodegroupName=nodegroup_name, updateId=update["id"]
+        )["update"]
+
+    if update["status"] != "Successful":
+        errors = "; ".join(
+            f"{e.get('errorCode')}: {e.get('errorMessage')}" for e in update.get("errors", [])
+        )
+        raise RuntimeError(
+            f"Node group update finished with status {update['status']}"
+            + (f": {errors}" if errors else "")
+        )
+
+    nodegroup = client.describe_nodegroup(
+        clusterName=cluster_name, nodegroupName=nodegroup_name
+    )["nodegroup"]
+    refresh_nodegroup_subresource(cluster_resource, nodegroup_name, nodegroup, progress)
+    scaling = nodegroup.get("scalingConfig", {})
+    logger.info(f"node group {nodegroup_name} on {cluster_name} scaled to {scaling}")
+    return scaling
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: pure schedule maths (no Django)
+# ---------------------------------------------------------------------------
+# A schedule is plain lists of (day_of_week, hour, time_slot) for "on" and
+# "off", day_of_week 0 = Monday .. 6 = Sunday, read in an IANA time zone, the
+# way CloudBolt's ScheduledTime rows hold it. Wall-clock times are converted
+# to UTC with zoneinfo, so a daylight-saving change moves the UTC instant and
+# not the local time. A local time that does not exist (the spring-forward
+# hour) lands one hour later; an ambiguous one (the fall-back hour) takes its
+# first occurrence.
+
+LOOKBACK_DAYS = 8
+LOOKAHEAD_DAYS = 8
+
+
+def schedule_events(on_times, off_times, tz_name, now_utc):
+    """
+    Every scheduled transition from LOOKBACK_DAYS before to LOOKAHEAD_DAYS
+    after now_utc, as a list of (utc datetime, "on" or "off") sorted by time.
+    now_utc must be timezone-aware.
+    """
+    tz = ZoneInfo(tz_name)
+    first_day = now_utc.astimezone(tz).date() - timedelta(days=LOOKBACK_DAYS)
+    events = []
+    for offset in range(LOOKBACK_DAYS + LOOKAHEAD_DAYS + 1):
+        day = first_day + timedelta(days=offset)
+        for kind, times in (("on", on_times), ("off", off_times)):
+            for day_of_week, hour, slot in times:
+                if int(day_of_week) != day.weekday():
+                    continue
+                local = datetime(day.year, day.month, day.day, int(hour), int(slot), tzinfo=tz)
+                events.append((local.astimezone(timezone.utc), kind))
+    events.sort()
+    return events
+
+
+def boundary_from_times(on_times, off_times, tz_name, now_utc):
+    """
+    The most recent transition at or before now_utc as ("on" or "off", utc
+    datetime), or None when there are no times. When an on and an off share an
+    instant, "on" wins (a cluster is not shut down by a clash).
+    """
+    past = [e for e in schedule_events(on_times, off_times, tz_name, now_utc) if e[0] <= now_utc]
+    if not past:
+        return None
+    when, kind = past[-1]
+    return kind, when
+
+
+def next_boundary_from_times(on_times, off_times, tz_name, now_utc):
+    """The next transition after now_utc as ("on" or "off", utc datetime), or None."""
+    future = [e for e in schedule_events(on_times, off_times, tz_name, now_utc) if e[0] > now_utc]
+    if not future:
+        return None
+    when, kind = future[0]
+    return kind, when
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: the cluster resource
+# ---------------------------------------------------------------------------
+
+RECURRING_JOB_NAME = "Scale AWS EKS Node Groups on Power Schedule"
+SCHEDULE_STATE_FIELD = "eks_schedule_state"
+SCHEDULE_LAST_APPLIED_FIELD = "eks_schedule_last_applied"
+SCHEDULE_SAVED_SIZES_FIELD = "eks_schedule_saved_sizes"
+# A boundary is acted on only while it is at most this old, so a schedule set
+# in the evening does not shut the cluster down at once, and a missed tick is
+# still caught by the next one.
+MAX_BOUNDARY_AGE = timedelta(minutes=60)
+
+SCHEDULE_FIELDS = [
+    (
+        SCHEDULE_STATE_FIELD,
+        "Power Schedule State",
+        "STR",
+        "on when the node groups run at their normal size, off when the power schedule "
+        "scaled them to zero.",
+    ),
+    (
+        SCHEDULE_LAST_APPLIED_FIELD,
+        "Power Schedule Last Applied",
+        "STR",
+        "UTC time of the scheduled on or off the power schedule engine last applied.",
+    ),
+    (
+        SCHEDULE_SAVED_SIZES_FIELD,
+        "Power Schedule Saved Sizes",
+        "TXT",
+        "Node group sizes saved when the power schedule scaled them to zero, as JSON, "
+        "restored at the next scheduled on.",
+    ),
+]
+
+
+def ensure_schedule_fields():
+    """Create the power schedule parameters on first use; visible, not order inputs."""
+    for name, label, cf_type, description in SCHEDULE_FIELDS:
+        CustomField.objects.get_or_create(
+            name=name,
+            defaults={
+                "label": label,
+                "type": cf_type,
+                "description": description,
+                "required": False,
+                "show_as_attribute": True,
+                "show_on_servers": False,
+            },
+        )
+
+
+def schedule_times(resource):
+    """(on_times, off_times, tz_name) of the resource's power schedule, times as (day, hour, slot)."""
+    on_rows = list(resource.power_on_scheduled_times.all())
+    off_rows = list(resource.power_off_scheduled_times.all())
+    on_times = [(r.day_of_week, r.hour, r.time_slot) for r in on_rows]
+    off_times = [(r.day_of_week, r.hour, r.time_slot) for r in off_rows]
+    rows = on_rows or off_rows
+    tz_name = rows[0].timezone if rows else None
+    return on_times, off_times, tz_name
+
+
+def schedule_boundary(resource, now_utc):
+    """
+    The most recent scheduled transition at or before now_utc (aware UTC) on
+    the resource's power schedule: ("on" or "off", utc datetime), or None when
+    it has no power schedule.
+    """
+    on_times, off_times, tz_name = schedule_times(resource)
+    if not tz_name:
+        return None
+    return boundary_from_times(on_times, off_times, tz_name, now_utc)
+
+
+def next_boundary(resource, now_utc):
+    """The next scheduled transition after now_utc: ("on" or "off", utc datetime), or None."""
+    on_times, off_times, tz_name = schedule_times(resource)
+    if not tz_name:
+        return None
+    return next_boundary_from_times(on_times, off_times, tz_name, now_utc)
+
+
+def _iso(when):
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _saved_sizes(resource):
+    """The saved node group sizes as a dict; an unreadable value counts as none."""
+    raw = resource.get_cf_values_as_dict().get(SCHEDULE_SAVED_SIZES_FIELD)
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _store(resource, **values):
+    """
+    Write power schedule parameters to the cluster resource. A custom field
+    value is its own database row attached to the resource, so no model save
+    is needed (common/mixins.py, set_value_for_custom_field); saving the
+    Resource here would rewrite every column from a copy that may be minutes
+    old and could undo an edit or delete made meanwhile.
+    """
+    ensure_schedule_fields()
+    for name, value in values.items():
+        resource.set_value_for_custom_field(name, value)
+
+
+def _blank_result(cluster, action="none", boundary=None):
+    return {
+        "cluster": cluster,
+        "action": action,
+        "boundary": boundary,
+        "changed": [],
+        "skipped": [],
+        "waiting": [],
+        "errors": [],
+    }
+
+
+def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE):
+    """
+    Phase one for a cluster: decide whether its latest scheduled transition is
+    due and, when it is, issue UpdateNodegroupConfig for every node group that
+    needs it without waiting. Returns a plan for finish_power_schedules; its
+    plan["result"] is final when nothing was due.
+
+    Due means the transition is at most `max_age` old and differs from the
+    eks_schedule_last_applied stamp. "off": a node group at desired 0 is done;
+    otherwise its minSize and desiredSize are saved and it is set to 0 with
+    maxSize unchanged. "on": a node group with saved sizes at desired 0 is set
+    back to them (desired capped at maxSize); one with saved sizes already
+    above 0 is done and its saved entry is cleared; one without saved sizes is
+    left alone.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
+    """
+    progress = progress or set_progress
+    cluster = cluster_name(cluster_resource)
+    result = _blank_result(cluster)
+    plan = {
+        "resource": cluster_resource,
+        "result": result,
+        "pending": [],
+        "client": None,
+        "saved": {},
+        "stamp": None,
+        "kind": None,
+        "when": None,
+        "now": now_utc,
+    }
+    found = schedule_boundary(cluster_resource, now_utc)
+    if found is None:
+        return plan
+    kind, when = found
+    stamp = _iso(when)
+    result["boundary"] = stamp
+    if now_utc - when > max_age:
+        return plan
+    if cluster_resource.get_cf_values_as_dict().get(SCHEDULE_LAST_APPLIED_FIELD) == stamp:
+        return plan
+
+    result["action"] = kind
+    plan.update(stamp=stamp, kind=kind, when=when)
+    try:
+        client = get_eks_client(cluster_resource)
+        names = list_nodegroups(client, cluster)
+    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
+        result["errors"].append(f"{cluster}: could not list node groups: {err}")
+        return plan
+    plan["client"] = client
+    saved = {k: v for k, v in _saved_sizes(cluster_resource).items() if k in names}
+    plan["saved"] = saved
+
+    for name in names:
+        try:
+            nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)["nodegroup"]
+            scaling = nodegroup.get("scalingConfig", {})
+            minimum = int(scaling.get("minSize") or 0)
+            maximum = int(scaling.get("maxSize") or 1)
+            desired = int(scaling.get("desiredSize") or 0)
+            if kind == "off":
+                if desired == 0:
+                    result["skipped"].append(name)
+                    continue
+                saved[name] = {"min": minimum, "desired": desired}
+                _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(saved)})
+                target = {"minSize": 0, "maxSize": maximum, "desiredSize": 0}
+            else:
+                memo = saved.get(name)
+                if memo is None:
+                    result["skipped"].append(name)
+                    continue
+                if desired > 0:
+                    saved.pop(name, None)
+                    _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(saved)})
+                    result["skipped"].append(name)
+                    continue
+                want = min(int(memo["desired"]), maximum)
+                target = {
+                    "minSize": min(int(memo["min"]), want),
+                    "maxSize": maximum,
+                    "desiredSize": want,
+                }
+            progress(f"Scaling node group {name} on {cluster} to {target['desiredSize']} node(s)")
+            update = client.update_nodegroup_config(
+                clusterName=cluster, nodegroupName=name, scalingConfig=target
+            )["update"]
+            plan["pending"].append({"name": name, "update": update})
+        except ClientError as err:
+            code = err.response.get("Error", {}).get("Code", "")
+            note = "has an update in progress" if code == "ResourceInUseException" else "was refused"
+            result["errors"].append(f"{cluster}/{name} {note}: {err}")
+        except Exception as err:  # noqa: BLE001 - one node group must not stop the others
+            result["errors"].append(f"{cluster}/{name}: {err}")
+    return plan
+
+
+def finish_power_schedules(
+    plans, timeout=480, progress=None, poll_seconds=SCALE_POLL_SECONDS, max_age=MAX_BOUNDARY_AGE
+):
+    """
+    Phase two for every plan from start_power_schedule: one poll loop over all
+    issued updates (DescribeUpdate) with a single deadline of `timeout`
+    seconds for the whole run. Completed updates refresh the node group
+    sub-resource (and, for "on", clear its saved sizes). A cluster is stamped
+    as applied only when none of its node groups failed or is still scaling.
+    A failure is an error; an update still running at the deadline is listed
+    under "waiting" (checked on the next run) and becomes an error only when
+    the next run, 15 minutes later, would fall outside max_age.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeUpdate.html
+    Returns the per-cluster result dicts: {"cluster", "action", "boundary",
+    "changed", "skipped", "waiting", "errors"}.
+    """
+    progress = progress or set_progress
+    started = time.time()
+    deadline = started + timeout
+    live = [(p, item) for p in plans for item in p["pending"]]
+    while live:
+        still = []
+        for plan, item in live:
+            name, result = item["name"], plan["result"]
+            cluster = result["cluster"]
+            try:
+                update = plan["client"].describe_update(
+                    name=cluster, nodegroupName=name, updateId=item["update"]["id"]
+                )["update"]
+            except Exception as err:  # noqa: BLE001
+                result["errors"].append(f"{cluster}/{name}: could not read update status: {err}")
+                continue
+            if update["status"] == "InProgress":
+                still.append((plan, item))
+                continue
+            if update["status"] != "Successful":
+                detail = "; ".join(
+                    f"{e.get('errorCode')}: {e.get('errorMessage')}" for e in update.get("errors", [])
+                )
+                result["errors"].append(
+                    f"{cluster}/{name} update finished with status {update['status']}"
+                    + (f": {detail}" if detail else "")
+                )
+                continue
+            try:
+                nodegroup = plan["client"].describe_nodegroup(
+                    clusterName=cluster, nodegroupName=name
+                )["nodegroup"]
+                refresh_nodegroup_subresource(plan["resource"], name, nodegroup, progress)
+                if plan["kind"] == "on":
+                    plan["saved"].pop(name, None)
+                    _store(plan["resource"], **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"])})
+                result["changed"].append(name)
+            except Exception as err:  # noqa: BLE001
+                result["errors"].append(f"{cluster}/{name}: {err}")
+        live = still
+        if live:
+            if time.time() >= deadline:
+                break
+            progress(f"{len(live)} node group update(s) still in progress", increment_tasks=1)
+            time.sleep(poll_seconds)
+
+    elapsed = timedelta(seconds=time.time() - started)
+    for plan, item in live:
+        result = plan["result"]
+        # The next run is 15 minutes after this one started.
+        next_run = plan["now"] + elapsed + timedelta(seconds=900)
+        text = f"{result['cluster']}/{item['name']} is still scaling, will be checked on the next run"
+        if next_run - plan["when"] > max_age:
+            result["errors"].append(text + ", but its 60-minute window closes first")
+        else:
+            result["waiting"].append(item["name"])
+
+    results = []
+    for plan in plans:
+        result = plan["result"]
+        if plan["kind"] and not result["errors"] and not result["waiting"]:
+            _store(
+                plan["resource"],
+                **{
+                    SCHEDULE_STATE_FIELD: plan["kind"],
+                    SCHEDULE_LAST_APPLIED_FIELD: plan["stamp"],
+                    SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"]),
+                },
+            )
+        results.append(result)
+    return results
+
+
+def apply_power_schedule(
+    cluster_resource, now_utc, progress=None, timeout=600, max_age=MAX_BOUNDARY_AGE
+):
+    """
+    Both phases for one cluster (start_power_schedule, then
+    finish_power_schedules with a `timeout` second deadline); returns its
+    result dict {"cluster", "action", "boundary", "changed", "skipped",
+    "waiting", "errors"}, action "none" when nothing was due. The recurring
+    job runs the phases itself so every cluster shares one wait.
+    """
+    plan = start_power_schedule(cluster_resource, now_utc, progress, max_age)
+    return finish_power_schedules([plan], timeout, progress, max_age=max_age)[0]
+
+
+def power_schedule_status(cluster_resource, now_utc=None):
+    """
+    What a UI shows about the cluster's power schedule; never raises. Keys:
+    has_schedule, timezone, state, last_applied, next_action, next_time_utc
+    (ISO UTC), saved_sizes ({node group: {"min", "desired"}}), engine_enabled
+    (True or False for whether the RECURRING_JOB_NAME recurring job exists and
+    is enabled; None when that lookup itself failed).
+    """
+    status = {
+        "has_schedule": False,
+        "timezone": None,
+        "state": None,
+        "last_applied": None,
+        "next_action": None,
+        "next_time_utc": None,
+        "saved_sizes": {},
+        "engine_enabled": None,
+    }
+    try:
+        now_utc = now_utc or datetime.now(timezone.utc)
+        values = cluster_resource.get_cf_values_as_dict()
+        on_times, off_times, tz_name = schedule_times(cluster_resource)
+        status["has_schedule"] = bool(tz_name)
+        status["timezone"] = tz_name
+        status["state"] = values.get(SCHEDULE_STATE_FIELD) or None
+        status["last_applied"] = values.get(SCHEDULE_LAST_APPLIED_FIELD) or None
+        status["saved_sizes"] = _saved_sizes(cluster_resource)
+        if tz_name:
+            upcoming = next_boundary_from_times(on_times, off_times, tz_name, now_utc)
+            if upcoming:
+                status["next_action"], status["next_time_utc"] = upcoming[0], _iso(upcoming[1])
+    except Exception as err:  # noqa: BLE001 - a status read must not break a page
+        logger.warning(f"power schedule status unavailable: {err}")
+    try:
+        from jobs.models import RecurringJob
+
+        status["engine_enabled"] = RecurringJob.objects.filter(
+            name=RECURRING_JOB_NAME, enabled=True
+        ).exists()
+    except Exception as err:  # noqa: BLE001
+        status["engine_enabled"] = None
+        logger.warning(f"could not look up the power schedule recurring job: {err}")
+    return status
