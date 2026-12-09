@@ -5592,7 +5592,8 @@
     "path": "plugins/OHK-x13tmam0",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-ptvp0km4"
+      "shared_modules/SHM-ptvp0km4",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "blueprints/BP-20q58q9z"
@@ -8019,6 +8020,7 @@
     "readme": "shared_modules/SHM-uvuwh2u4/README.md",
     "uses": [],
     "used_by": [
+      "plugins/OHK-x13tmam0",
       "plugins/OHK-u4k6dg46"
     ]
   },

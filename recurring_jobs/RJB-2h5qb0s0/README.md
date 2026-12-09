@@ -11,7 +11,7 @@ Recurring job that makes an Azure AKS cluster follow CloudBolt's power schedule.
 Schedule: `0,15,30,45 * * * *` (every 15 minutes). `allow_parallel_jobs` is false.
 
 ## Setup
-1. The job imports enabled and has no inputs. Set the schedule on the cluster resource with CloudBolt's own power schedule dialog (on and off times, one time zone).
+1. The job imports enabled and has no inputs. Set the schedule on the order form when the cluster is ordered, or afterwards on the cluster resource's Power Schedule tab with CloudBolt's own power schedule dialog (on and off times, one time zone).
 2. Give the account CloudBolt uses for the subscription the Azure permissions `Microsoft.ContainerService/managedClusters/stop/action` and `Microsoft.ContainerService/managedClusters/start/action`, plus read on the cluster and its node pools.
 
 ## Notes

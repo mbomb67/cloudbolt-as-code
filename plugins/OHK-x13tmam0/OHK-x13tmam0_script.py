@@ -375,6 +375,19 @@ def run(job, resource, **kwargs):
     for row in baseline_rows(created, resource):
         set_progress(f"Baseline: {row['label']}: {row['state']} ({row['detail']})")
 
+    # ---- Power schedule chosen on the order form -----------------------------
+    # It becomes the resource's own power schedule, which the recurring job
+    # Stop and Start AKS Clusters on Power Schedule follows. The import sits
+    # inside the guard so a missing or broken module can never fail the build.
+    try:
+        from shared_modules import cluster_power_schedule
+
+        schedule_note = cluster_power_schedule.apply_ordered_power_schedule(resource, progress=set_progress)
+        if schedule_note:
+            set_progress(schedule_note)
+    except Exception as exc:  # noqa: BLE001
+        set_progress(f"The ordered power schedule was not applied: {exc}. Set it on the Power Schedule tab.")
+
     # ---- Groups that may order namespaces on the cluster -------------------
     ready = f"AKS cluster '{name}' is ready (Kubernetes {created['properties'].get('currentKubernetesVersion')})."
     if not entitled_groups:
