@@ -3,10 +3,13 @@ Notebook Workspace XUI
 
 Adds a Workspace tab to the Notebook Workspace resources of the Notebook
 Workspace blueprint (BP-4zak747g): notebook_workspace resources carrying
-notebook_ws_key. The tab shows the workspace's live state, size, owner,
-start and last activity times, an Open workspace button when it is ready, the
-collaborators it is shared with, and a button for each Day 2 action the viewer
-may run (Start, Stop, Change size, Add and Remove Collaborator).
+notebook_ws_key. The tab takes the built-in Overview tab's place and starts
+with what Overview held about the resource (owner, group, status, installed,
+labels, rate) in one row under its title. Below that it shows the workspace's
+live state, size, hub username, start and last activity times, an Open
+workspace button when it is ready, the collaborators it is shared with, and a
+button for each Day 2 action the viewer may run (Start, Stop, Change size,
+Add and Remove Collaborator).
 
 The hub is read through the jupyterhub_workspace shared module
 (SHM-sihzp1eu) with the service token of the ConnectionInfo behind the
@@ -26,7 +29,9 @@ Vendor API reference (the shared module cites each call site):
 """
 
 import importlib
+import inspect
 import re
+import threading
 
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
@@ -49,6 +54,8 @@ SHARED_MODULE = "shared_modules.jupyterhub_workspace"
 # Viewing the tab needs VIEW_PERMISSION on the resource; every button is
 # shown only when resource_action_permitted allows its action for the viewer.
 VIEW_PERMISSION = "resource.view"
+# The pencil next to Labels opens CloudBolt's own label dialog, as on Overview.
+LABELS_PERMISSION = "resource.manage_labels"
 
 # Resource actions of the Notebook Workspace blueprint as (global id, label):
 # matched by global id, else by label.
@@ -157,18 +164,53 @@ def _live(resource, jhw):
     }
 
 
+def _rate_display(resource):
+    """The resource's rate as CloudBolt's Overview tab prints it, or '' when
+    it has none (Overview leaves the row out then)."""
+    try:
+        return resource.get_rate_display() if resource.get_rate() else ""
+    except Exception:
+        logger.exception("Could not read the rate of resource %s", resource.id)
+        return ""
+
+
+def _hub_label(resource, jhw):
+    """Name of the connection info of the workspace's hub (else its
+    environment's name), or '' when the resource does not lead to one. Builds
+    the client only: a database lookup, no call to the hub."""
+    try:
+        _client, env = jhw.client_for_resource(resource)
+    except Exception:
+        return ""
+    try:
+        return jhw.connection_for_env(env).name
+    except Exception:
+        return env.name
+
+
 def _context(request, resource):
     profile = request.get_user_profile()
-    context = {"resource": resource, "title": _attr(resource, "notebook_ws_name") or resource.name}
+    context = {"resource": resource, "profile": profile,
+               "title": _attr(resource, "notebook_ws_name") or resource.name}
     if not _has_permission(profile, VIEW_PERMISSION, resource):
         context["error"] = "You do not have permission to view this resource."
         return context
+    # What the built-in Overview tab held, for the row under the title.
+    context.update({
+        "show_facts": True,
+        "rate_display": _rate_display(resource),
+        "labels_url": (
+            reverse("resource_edit_tags", args=[resource.id])
+            if _has_permission(profile, LABELS_PERMISSION, resource) else ""
+        ),
+    })
     try:
         jhw = importlib.import_module(SHARED_MODULE)
     except ImportError:
         context["error"] = "The jupyterhub_workspace shared module (SHM-sihzp1eu) is not on this CloudBolt."
         return context
 
+    context["hub_label"] = _hub_label(resource, jhw)
     stale = False
     try:
         values = _live(resource, jhw)
@@ -220,21 +262,62 @@ def _context(request, resource):
     return context
 
 
+# ---------------------------------------------------------------------------
+# Tab
+# ---------------------------------------------------------------------------
+# CloudBolt 2026.1.73 and later let a tab extension take a built-in tab's
+# place: tab_extension(replaces="<slug>") puts the tab in that tab's slot
+# (CMP-3592). On a Notebook Workspace, Workspace takes Overview's slot.
+# Older appliances have no such argument, and there the tab follows the
+# built-in ones as before.
+_REPLACES_SUPPORTED = "replaces" in inspect.signature(tab_extension).parameters
+_tab_state = threading.local()
+
+
+class _BuiltInTab(str):
+    """Slug of the built-in tab an extension tab replaces, true only while
+    that tab is shown. CloudBolt lets the last extension that names a slug
+    decide that slot whether or not its own tab is shown, and the EKS, AKS,
+    GKE, OpenShift and HCP Terraform extensions' tabs also name Overview. A
+    hidden tab whose slug is false names nothing and leaves the slot to the
+    tab that is shown. The tab delegate records in _tab_state whether a
+    Notebook Workspace is on the page, just before CloudBolt reads the slug,
+    per thread because every request shares the extension object."""
+
+    def __new__(cls, slug, kind):
+        tab = super().__new__(cls, slug)
+        tab.kind = kind
+        return tab
+
+    def __bool__(self):
+        return bool(getattr(_tab_state, self.kind, False))
+
+
+def _replaces(slug, kind):
+    """tab_extension arguments that put a tab in a built-in tab's slot on
+    resources of its kind."""
+    return {"replaces": _BuiltInTab(slug, kind)} if _REPLACES_SUPPORTED else {}
+
+
 class WorkspaceTabDelegate(TabExtensionDelegate):
     """Notebook Workspace resources of the Notebook Workspace blueprint."""
 
     def should_display(self):
         resource_type = getattr(self.instance, "resource_type", None)
-        if getattr(resource_type, "name", "") != "notebook_workspace":
-            return False
-        return bool(_attr(self.instance, "notebook_ws_key"))
+        shown = (
+            getattr(resource_type, "name", "") == "notebook_workspace"
+            and bool(_attr(self.instance, "notebook_ws_key"))
+        )
+        _tab_state.workspace = shown
+        return shown
 
 
 @tab_extension(
     model=Resource,
     title="Workspace",
     delegate=WorkspaceTabDelegate,
-    description="State, size, owner and collaborators of a notebook workspace, with its Open workspace button and Day 2 actions",
+    description="Owner, group, status and labels of a notebook workspace with its live state, size and collaborators, an Open workspace button and Day 2 actions",
+    **_replaces("overview", "workspace")
 )
 def notebook_workspace_tab(request, obj_id):
     resource = get_object_or_404(Resource, pk=obj_id)

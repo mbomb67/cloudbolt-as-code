@@ -1,8 +1,9 @@
 # Notebook Workspace (XUI)
 
-Adds a **Workspace** tab to Notebook Workspace resources of the Notebook Workspace blueprint ([BP-4zak747g](../../blueprints/BP-4zak747g/)).
+Adds a **Workspace** tab to Notebook Workspace resources of the Notebook Workspace blueprint ([BP-4zak747g](../../blueprints/BP-4zak747g/)). On CloudBolt 2026.1.73 and later it takes the built-in Overview tab's place; on older versions it follows the built-in tabs.
 
-- A summary card with the workspace's state (Ready, Starting, Stopping, Stopped, or not found on the hub), size, owner, workspace name, start time and last activity, read live from JupyterHub, and an **Open workspace** button while it is ready.
+- Under the title, the hub's name and the resource's CloudBolt fields in one row, as on Overview: owner, group, status, installed, labels (with the edit pencil when the viewer may manage labels) and rate.
+- The workspace's state (Ready, Starting, Stopping, Stopped, or not found on the hub), size, hub username, workspace name, start time and last activity, read live from JupyterHub, and an **Open workspace** button while it is ready.
 - Buttons for the blueprint's Day 2 actions: Start Workspace (when stopped), Stop Workspace (when ready), Change Workspace Size, Add Collaborator, and Remove Collaborator (when there are collaborators). Each opens CloudBolt's own dialog, so approvals, permissions and job history apply, and a button appears only when the action exists, is enabled and the viewer may run it.
 - A Collaborators table of the users the workspace is shared with.
 
