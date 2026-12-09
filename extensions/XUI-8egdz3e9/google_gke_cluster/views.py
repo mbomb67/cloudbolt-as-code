@@ -1288,10 +1288,14 @@ def _power_schedule_context(resource, profile):
             elif when and raw.get("next_action") == "on":
                 upcoming = "Starts {}".format(when)
             held = raw.get("held") or {}
+            # The last change was an off, but Scale GKE Node Pool released every
+            # pool since (or none ran at the off): nothing is held at zero.
+            released = state == "off" and not held_pools
             status = {
-                "scaled": state == "off",
+                "scaled": state == "off" and not released,
                 "text": (
-                    "Node pools are scaled to zero by the schedule" if state == "off"
+                    "The last scheduled change was an off; no node pool is held at zero now" if released
+                    else "Node pools are scaled to zero by the schedule" if state == "off"
                     else "Node pools are running" if state == "on"
                     else "Node pools run at their normal size; the schedule has not changed them yet"
                 ),

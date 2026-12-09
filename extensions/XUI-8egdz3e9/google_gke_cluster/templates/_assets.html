@@ -24,9 +24,16 @@
     --gke-bad: var(--bs-danger, #dc3545);
   }
   .gkex .gke-card { background: var(--gke-card); border: 1px solid var(--gke-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
-  .gkex .gke-cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
-  .gkex .gke-cards > .gke-card { flex: 0 1 auto; max-width: 100%; margin-bottom: 0; }
-  .gkex .gke-card-narrow { max-width: 760px; }
+  .gkex .gke-ps { margin-bottom: 16px; }
+  .gkex .gke-ps-block { display: inline-flex; flex-direction: column; gap: 16px; max-width: 100%; min-width: min(100%, 560px); vertical-align: top; }
+  .gkex .gke-ps-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+  .gkex .gke-ps-block .gke-card { margin-bottom: 0; }
+  /* The block is as wide as its top row wants (or the space there is). Side by
+     side the cards keep their natural widths; when they do not fit they wrap,
+     and grow so each fills its line, the same width as the help card. */
+  .gkex .gke-ps-top > .gke-card { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+  .gkex .gke-ps-top .gke-body { min-width: 0; overflow-x: auto; }
+  .gkex .gke-ps-help { width: 0; min-width: 100%; }
   .gkex .gke-body { padding: 20px 24px; }
   .gkex .gke-status { display: flex; flex-direction: column; gap: 16px; }
   .gkex .gke-status .v { display: flex; align-items: flex-start; gap: 8px; }
