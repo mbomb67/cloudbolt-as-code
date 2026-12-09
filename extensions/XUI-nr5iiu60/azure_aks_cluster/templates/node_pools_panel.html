@@ -7,7 +7,7 @@
 
 {% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
 
-{# ── Node pools, with the Azure portal's columns ── #}
+{# ── Node pools ── #}
 <div class="aks-flat">
   <div class="aks-card-h">
     <span class="aks-card-t">{% trans "Node pools" %} &middot; {{ rows|length }}</span>
@@ -21,67 +21,68 @@
       <thead>
         <tr>
           <th>{% trans "Node pool" %}</th>
-          <th>{% trans "Provisioning state" %}</th>
-          <th>{% trans "Power state" %}</th>
-          <th>{% trans "Scale method" %}</th>
-          <th>{% trans "Target nodes" %}</th>
-          <th>{% trans "Ready nodes" %}</th>
-          <th>{% trans "Autoscale" %}</th>
-          <th>{% trans "Mode" %}</th>
-          <th>{% trans "Operating system" %}</th>
+          <th>{% trans "Status" %}</th>
+          <th>{% trans "Scaling" %}</th>
+          <th>{% trans "Nodes" %}</th>
           <th>{% trans "Kubernetes version" %}</th>
-          <th>{% trans "Node image version" %}</th>
           <th>{% trans "Node size" %}</th>
-          <th>{% trans "Availability zones" %}</th>
           <th></th>
         </tr>
       </thead>
       <tbody>
         {% for r in rows %}
         <tr data-aks-row>
-          <td class="aks-nowrap">
-            {{ r.name }}
-            {% if not r.tracked %}<span class="aks-tag aks-tag-warn" title="{% trans 'No AKS Node Pool sub-resource yet; use Refresh' %}">{% trans "not synced" %}</span>{% endif %}
-          </td>
-          <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.state %}</td>
-          <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.power %}</td>
-          <td>{{ r.scale_method }}</td>
           <td>
+            {{ r.name }}
+            {% if not r.tracked %}<span class="aks-tag aks-tag-warn" title="{% trans 'No AKS Node Pool sub-resource yet; use Sync from Azure' %}">{% trans "not synced" %}</span>{% endif %}
+            <div class="aks-hint">
+              {% if r.mode == "System" %}<span class="aks-tag aks-tag-info">{% trans "System" %}</span>{% elif r.mode %}<span class="aks-tag">{{ r.mode }}</span>{% endif %}
+              {{ r.os_type }}{% if r.os_sku %} &middot; {{ r.os_sku }}{% endif %}
+            </div>
+          </td>
+          <td>
+            <div class="aks-stack">
+              {% include "azure_aks_cluster/templates/_pill.html" with p=r.state %}
+              {% include "azure_aks_cluster/templates/_pill.html" with p=r.power %}
+            </div>
+          </td>
+          <td class="aks-nowrap">
+            {{ r.scale_method }}
+            <div class="aks-hint">{% if r.min is not None %}{{ r.min }}&ndash;{{ r.max }} {% trans "nodes" %}{% else %}&mdash;{% endif %}</div>
+          </td>
+          <td class="aks-nowrap">
             {% if r.returns_with is not None %}
               {{ r.returns_with }}<div class="aks-hint">{% trans "returns with this count at start" %}</div>
             {% else %}
               {{ r.target|default_if_none:"&mdash;" }}
+              <div class="aks-hint">
+                {% if r.ready is None %}
+                  <span title="{% if notice %}{% trans 'The cluster is not running' %}{% else %}{% trans 'The cluster nodes could not be read' %}{% endif %}">{% trans "ready unknown" %}</span>
+                {% else %}
+                  {{ r.ready }} {% trans "ready" %}{% if r.target is not None and r.ready < r.target %} <span class="aks-tag aks-tag-warn">{% trans "of" %} {{ r.target }}</span>{% endif %}
+                {% endif %}
+              </div>
             {% endif %}
           </td>
           <td>
-            {% if r.ready is None %}
-              <span class="aks-muted" title="{% if notice %}{% trans 'The cluster is not running' %}{% else %}{% trans 'The cluster nodes could not be read' %}{% endif %}">&mdash;</span>
-            {% else %}
-              {{ r.ready }}{% if r.target is not None and r.ready < r.target %} <span class="aks-tag aks-tag-warn">{% trans "of" %} {{ r.target }}</span>{% endif %}
-            {% endif %}
-          </td>
-          <td class="aks-nowrap">{% if r.min is not None %}{{ r.min }}&ndash;{{ r.max }}{% else %}<span class="aks-muted">&mdash;</span>{% endif %}</td>
-          <td>
-            {% if r.mode == "System" %}<span class="aks-tag aks-tag-info">{% trans "System" %}</span>{% elif r.mode %}<span class="aks-tag">{{ r.mode }}</span>{% endif %}
-          </td>
-          <td class="aks-nowrap">{{ r.os_type }}{% if r.os_sku %}<div class="aks-hint">{{ r.os_sku }}</div>{% endif %}</td>
-          <td class="aks-nowrap">
-            {{ r.version|default:"&mdash;" }}
-            {% if r.behind %}<div><span class="aks-tag aks-tag-warn">{% trans "behind control plane" %}</span></div>{% endif %}
+            <span class="aks-nowrap">{{ r.version|default:"&mdash;" }}</span>
+            {% if r.behind %}<span class="aks-tag aks-tag-warn">{% trans "behind control plane" %}</span>{% endif %}
+            <div class="aks-hint">
+              <span class="aks-mono">{{ r.node_image|default:"&mdash;" }}</span>
+              {% if r.new_image %}<span class="aks-tag aks-tag-info" title="{% trans 'Latest' %}: {{ r.latest_image }}">{% trans "New image" %}</span>{% endif %}
+            </div>
           </td>
           <td>
-            <span class="aks-mono">{{ r.node_image|default:"&mdash;" }}</span>
-            {% if r.new_image %}<div><span class="aks-tag aks-tag-info" title="{% trans 'Latest' %}: {{ r.latest_image }}">{% trans "New image" %}</span></div>{% endif %}
+            <span class="aks-nowrap">{{ r.vm_size|default:"&mdash;" }}</span>{% if r.spot %} <span class="aks-tag">{% trans "Spot" %}</span>{% endif %}
+            <div class="aks-hint">{% if r.zones %}{% trans "Zones" %} {{ r.zones|join:", " }}{% else %}{% trans "No availability zones" %}{% endif %}</div>
           </td>
-          <td class="aks-nowrap">{{ r.vm_size|default:"&mdash;" }}{% if r.spot %} <span class="aks-tag">{% trans "Spot" %}</span>{% endif %}</td>
-          <td class="aks-nowrap">{% if r.zones %}{{ r.zones|join:", " }}{% else %}<span class="aks-muted">{% trans "None" %}</span>{% endif %}</td>
           <td>
             <div class="aks-row-tools">
+              {% if r.upgrade_url %}
+              <a class="btn btn-sm {% if r.behind %}btn-primary{% else %}btn-outline-secondary{% endif %} open-dialog" href="{{ r.upgrade_url }}" title="{% if r.behind %}{% trans 'Move the pool to the control plane version' %}{% else %}{% trans 'Move the pool to the latest node image' %}{% endif %}"><i class="bi bi-arrow-up-circle" aria-hidden="true"></i> {% trans "Upgrade" %}</a>
+              {% endif %}
               {% if r.scale_url %}
               <a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ r.scale_url }}"><i class="bi bi-arrows-expand" aria-hidden="true"></i> {% trans "Scale" %}</a>
-              {% endif %}
-              {% if r.upgrade_url %}
-              <a class="btn btn-sm btn-primary open-dialog" href="{{ r.upgrade_url }}" title="{% if r.behind %}{% trans 'Move the pool to the control plane version' %}{% else %}{% trans 'Move the pool to the latest node image' %}{% endif %}"><i class="bi bi-arrow-up-circle" aria-hidden="true"></i> {% trans "Upgrade" %}</a>
               {% endif %}
               {% if r.delete_url %}
               <a class="btn btn-sm btn-outline-danger open-dialog" href="{{ r.delete_url }}"><i class="bi bi-trash" aria-hidden="true"></i> {% trans "Delete" %}</a>
@@ -90,7 +91,7 @@
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="14" class="aks-empty">{% trans "This cluster has no node pools." %}</td></tr>
+        <tr><td colspan="7" class="aks-empty">{% trans "This cluster has no node pools." %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

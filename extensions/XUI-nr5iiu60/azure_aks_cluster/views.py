@@ -6,14 +6,14 @@ Service blueprint (BP-20q58q9z) -- any resource carrying an aks_cluster_name
 custom field. The AWS EKS Cluster extension gates on eks_cluster_name, so the
 two never show on the same resource.
 
-- Cluster: the status the Azure portal shows ("Succeeded (Running)"), pricing
-  tier and Kubernetes version support in the header; the portal's Essentials
-  (resource group, status, location, subscription, Kubernetes version, API
-  server address, network configuration, node pools, pricing tier); property
-  cards for Kubernetes, Networking, and Security; an Upgrades card with the
-  control-plane versions AKS offers and an Upgrade button (Upgrade AKS
-  Version); the add-ons and cluster extensions installed; the jobs running on
-  the resource; and an Open in Azure portal link.
+- Cluster: one summary card (status as the Azure portal shows it, Kubernetes
+  version with its support window, API server, networking, authentication,
+  pricing tier, resource group, node resource group, node pools); an Upgrades
+  card, only while a control-plane upgrade is offered or node pools are behind,
+  with the versions AKS offers and an Upgrade button (Upgrade AKS Version);
+  the Baseline, the managed add-ons that are enabled and the cluster
+  extensions installed; the jobs running on the resource; and an Open in
+  Azure portal link.
 - Node pools: every agent pool with the portal's columns (provisioning and
   power state, scale method, target and Ready nodes, autoscale range, mode,
   operating system, Kubernetes and node image version, node size, zones) and
@@ -59,9 +59,10 @@ eks_namespace_name) get two tabs, built by the aks_namespace shared module
   panel that would read the Kubernetes API shows a notice with a Start cluster
   button (Start or Stop AKS Cluster) instead of an error, and the buttons for
   actions that cannot run are hidden.
-- The Cluster tab also carries a Baseline card: the settings every cluster
-  from the blueprint gets (workload identity, storage drivers, the default
-  StorageClass) with Apply baseline (Apply AKS Cluster Baseline).
+- The Cluster tab also carries a Baseline table: the settings every cluster
+  from the blueprint gets (workload identity, the OIDC issuer, storage
+  drivers, the default StorageClass) with Apply baseline (Apply AKS Cluster
+  Baseline).
 
 Every button starts one of the blueprints' resource actions as a CloudBolt
 job (Upgrade AKS Version, Add, Scale, Upgrade, Delete and List AKS Node
@@ -182,34 +183,14 @@ NAMESPACE_RESOURCE_TYPE = "kubernetes_namespace"
 # https://learn.microsoft.com/en-us/azure/aks/create-node-pools#limitations
 POOL_NAME_RE = re.compile(r"^[a-z][a-z0-9]{0,11}$")
 
-# autoUpgradeProfile.upgradeChannel, labelled as the portal's Automatic
-# upgrade setting. https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-cluster
-UPGRADE_CHANNELS = {
-    "patch": "Enabled with patch",
-    "stable": "Enabled with stable",
-    "rapid": "Enabled with rapid",
-    "node-image": "Enabled with node image",
-    "none": "Disabled",
-}
-
-# autoUpgradeProfile.nodeOSUpgradeChannel, the portal's Node security channel type.
-# https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get#nodeosupgradechannel
-NODE_OS_CHANNELS = {
-    "None": "None",
-    "Unmanaged": "Unmanaged",
-    "NodeImage": "Node Image",
-    "SecurityPatch": "Security Patch",
-}
-
 # properties.supportPlan. https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get#kubernetessupportplan
 SUPPORT_PLANS = {
-    "KubernetesOfficial": "Standard (Kubernetes community support)",
-    "AKSLongTermSupport": "Long-term support (LTS)",
+    "KubernetesOfficial": "Community support",
+    "AKSLongTermSupport": "Long-term support",
 }
 
 # networkProfile enums. https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/get#networkpolicy
 NETWORK_POLICIES = {"none": "None", "calico": "Calico", "azure": "Azure", "cilium": "Cilium"}
-NETWORK_DATAPLANES = {"azure": "Azure", "cilium": "Cilium"}
 OUTBOUND_TYPES = {
     "loadBalancer": "Load balancer",
     "userDefinedRouting": "User-defined routing",
@@ -217,7 +198,6 @@ OUTBOUND_TYPES = {
     "userAssignedNATGateway": "User-assigned NAT gateway",
     "none": "None",
 }
-LOAD_BALANCER_SKUS = {"standard": "Standard", "basic": "Basic"}
 
 # Cluster extension types with the names the cluster extensions page uses;
 # any other type is shown as AKS reports it.
@@ -254,6 +234,10 @@ def _aks():
         return importlib.import_module(SHARED_MODULE)
     except ImportError:
         raise PanelError("The azure_aks shared module (SHM-ptvp0km4) is not on this CloudBolt.")
+    except Exception as exc:
+        # A half-synced or broken module must never fail a tab.
+        logger.warning("The azure_aks shared module could not be imported", exc_info=True)
+        raise PanelError("The azure_aks shared module (SHM-ptvp0km4) could not be loaded: {}".format(exc))
 
 
 def _aks_namespace():
@@ -265,6 +249,9 @@ def _aks_namespace():
             "The aks_namespace shared module (SHM-cozv547n), or the azure_aks module it needs "
             "(SHM-ptvp0km4), is not on this CloudBolt."
         )
+    except Exception as exc:
+        logger.warning("The aks_namespace shared module could not be imported", exc_info=True)
+        raise PanelError("The aks_namespace shared module (SHM-cozv547n) could not be loaded: {}".format(exc))
 
 
 def _is_aks_error(exc):
@@ -476,10 +463,6 @@ def _power_pill(code):
     return _pill(code or "Unknown", "muted", "bi-question-circle")
 
 
-def _enabled(value):
-    return "Enabled" if value else "Disabled"
-
-
 def _age(iso_timestamp):
     """Compact age of a Kubernetes object from its creationTimestamp."""
     if not iso_timestamp:
@@ -586,6 +569,49 @@ def _authentication(props):
     if props.get("enableRBAC") is False:
         return "Local accounts without Kubernetes RBAC"
     return "Local accounts with Kubernetes RBAC"
+
+
+def _status_hint(pill):
+    """One line under the status pill when something is wrong or running."""
+    return {
+        "live": "An operation is running on the cluster",
+        "bad": "The last operation failed",
+        "warn": "The last operation was canceled",
+    }.get(pill.get("style"), "")
+
+
+def _network_summary(network, pools):
+    """("Azure CNI Overlay \u00b7 Cilium", "Pods 10.244.0.0/16 \u00b7 services ... \u00b7 outbound load
+    balancer") for the summary card; parts AKS does not report are dropped."""
+    name, ipam = _network_configuration(network, pools)
+    # For Cilium the portal's name is the Cilium one and ipam the pod networking.
+    parts = [ipam or name] if (ipam or name) else []
+    dataplane = str(network.get("networkDataplane") or "").lower()
+    policy = str(network.get("networkPolicy") or "none").lower()
+    if dataplane == "cilium":
+        parts.append("Cilium")
+    elif policy not in ("", "none"):
+        parts.append(NETWORK_POLICIES.get(policy, network.get("networkPolicy")))
+    hint = []
+    if network.get("podCidr"):
+        hint.append("Pods {}".format(network["podCidr"]))
+    if network.get("serviceCidr"):
+        hint.append("services {}".format(network["serviceCidr"]))
+    outbound = network.get("outboundType") or ""
+    if outbound == "none":
+        hint.append("no outbound")
+    elif outbound:
+        label = OUTBOUND_TYPES.get(outbound, outbound)
+        hint.append("outbound {}".format(label[:1].lower() + label[1:]))
+    return " \u00b7 ".join(parts), " \u00b7 ".join(hint)
+
+
+def _api_access(private, authorized):
+    if private:
+        return "Private cluster"
+    if authorized:
+        return "Public \u00b7 {} authorized IP range{}".format(len(authorized), "" if len(authorized) == 1 else "s")
+    return "Public \u00b7 open to any address"
 
 
 def _integration(name, enabled, detail=""):
@@ -794,8 +820,7 @@ def _cluster_context(resource, profile):
     pools = props.get("agentPoolProfiles") or []
     network = props.get("networkProfile") or {}
     access = props.get("apiServerAccessProfile") or {}
-    auto = props.get("autoUpgradeProfile") or {}
-    channel = auto.get("upgradeChannel") or "none"
+    channel = (props.get("autoUpgradeProfile") or {}).get("upgradeChannel") or "none"
     subscription_id, resource_group, _ = aks.parse_resource_id(data.get("id") or cluster.id)
 
     subscription_name = ""
@@ -805,12 +830,11 @@ def _cluster_context(resource, profile):
         # Reading the subscription needs Reader on it; the id is shown instead.
         logger.info("Subscription name of %s not readable: %s", subscription_id, exc)
 
-    network_name, network_hint = _network_configuration(network, pools)
+    network_text, network_hint = _network_summary(network, pools)
     private = bool(access.get("enablePrivateCluster"))
     authorized = access.get("authorizedIPRanges") or []
-    security = props.get("securityProfile") or {}
-    oidc = props.get("oidcIssuerProfile") or {}
     tier = sku.get("tier") or "Free"
+    status_pill = _cluster_status(props.get("provisioningState"), (props.get("powerState") or {}).get("code"))
 
     upgrades = _upgrades(
         aks, cluster, current, channel, pools,
@@ -823,54 +847,48 @@ def _cluster_context(resource, profile):
             warnings.append("Cluster extensions could not be read: {}".format(exc))
         extensions = []
 
+    requested = props.get("kubernetesVersion") or ""
+    kubernetes_hint = [
+        SUPPORT_PLANS.get(props.get("supportPlan") or "KubernetesOfficial", props.get("supportPlan") or ""),
+        "automatic upgrades: {}".format("off" if str(channel).lower() == "none" else channel),
+    ]
+    if requested and current and aks.minor(requested) != aks.minor(current):
+        kubernetes_hint.append("requested {}".format(requested))
+    integrations = _integrations(props)
+
     return {
         "notice": notice,
         "baseline": _baseline_card(aks, resource, profile, data, blocked),
         "cluster": {
-            "status": _cluster_status(props.get("provisioningState"), (props.get("powerState") or {}).get("code")),
+            "status": status_pill,
+            "status_hint": _status_hint(status_pill),
             "resource_group": resource_group,
             "resource_group_url": aks.portal_url(
                 cluster.arm, "/subscriptions/{}/resourceGroups/{}".format(subscription_id, resource_group)
             ) if subscription_id and resource_group else "",
-            "location": location,
-            "subscription_id": subscription_id,
-            "subscription_name": subscription_name,
+            "resource_group_hint": " \u00b7 ".join(
+                part for part in (subscription_name or subscription_id, location) if part
+            ),
             "version": current,
-            "requested_version": props.get("kubernetesVersion") or "",
+            "version_hint": " \u00b7 ".join(part for part in kubernetes_hint if part),
             "api_server": props.get("fqdn") or props.get("privateFQDN") or "",
-            "private_fqdn": props.get("privateFQDN") or "",
-            "network": network_name,
+            "api_access": _api_access(private, authorized),
+            "network": network_text,
             "network_hint": network_hint,
+            "authentication": _authentication(props).replace(" authentication", ""),
+            "local_accounts": "Local accounts disabled" if props.get("disableLocalAccounts") else "Local accounts enabled",
             "pool_count": len(pools),
             "tier": tier,
             "automatic": sku.get("name") == "Automatic",
             "node_resource_group": props.get("nodeResourceGroup") or "",
         },
         "kubernetes": {
-            "support_plan": SUPPORT_PLANS.get(props.get("supportPlan") or "KubernetesOfficial", props.get("supportPlan")),
             "support": _version_support(aks, cluster.arm, location, current, props.get("supportPlan"), warnings),
-            "upgrade_channel": UPGRADE_CHANNELS.get(str(channel).lower(), channel),
-            "node_os_channel": NODE_OS_CHANNELS.get(auto.get("nodeOSUpgradeChannel") or "", auto.get("nodeOSUpgradeChannel") or ""),
+            "channel": "off" if str(channel).lower() == "none" else channel,
         },
-        "networking": {
-            "private": private,
-            "authorized_ranges": authorized,
-            "policy": NETWORK_POLICIES.get(str(network.get("networkPolicy") or "none").lower(), network.get("networkPolicy")),
-            "dataplane": NETWORK_DATAPLANES.get(str(network.get("networkDataplane") or "").lower(), network.get("networkDataplane") or ""),
-            "pod_cidr": network.get("podCidr") or "",
-            "service_cidr": network.get("serviceCidr") or "",
-            "dns_service_ip": network.get("dnsServiceIP") or "",
-            "load_balancer": LOAD_BALANCER_SKUS.get(str(network.get("loadBalancerSku") or "").lower(), network.get("loadBalancerSku") or ""),
-            "outbound": OUTBOUND_TYPES.get(network.get("outboundType") or "", network.get("outboundType") or ""),
-        },
-        "security": {
-            "authentication": _authentication(props),
-            "local_accounts": _enabled(not props.get("disableLocalAccounts")),
-            "workload_identity": _enabled((security.get("workloadIdentity") or {}).get("enabled")),
-            "oidc_enabled": bool(oidc.get("enabled")),
-            "oidc_issuer": oidc.get("issuerURL") or "",
-        },
-        "integrations": _integrations(props),
+        # Only the add-ons that are on are listed; the others are named in one line.
+        "integrations": [i for i in integrations if i["enabled"]],
+        "integrations_off": [i["name"] for i in integrations if not i["enabled"]],
         "extensions": extensions,
         "upgrades": upgrades,
         "jobs": _active_jobs(resource),
@@ -1380,6 +1398,7 @@ def _groups_context(resource, profile):
         "environment": env,
         "state": state,
         "rows": rows,
+        "add_url": reverse("azure_aks_add_cluster_groups", args=[resource.id]) if action else "",
         "allow_all_url": reverse("azure_aks_allow_all_cluster_groups", args=[resource.id])
         if action and state != aks.UNCONSTRAINED else "",
         "action_label": action.label if action else "",
@@ -1843,6 +1862,66 @@ def _schedule_state_text(status):
     return SCHEDULE_STATES.get(state, "Not changed by the schedule yet")
 
 
+MINUTES_PER_WEEK = 7 * 24 * 60
+
+
+def _hours_on_per_week(on_times, off_times):
+    """Hours per week a schedule is in the on state, from its (day, hour, slot)
+    on and off times, or None unless it has both kinds. Events are ordered by
+    (day, hour, slot) and the week wraps: the state before the first event is
+    the state the last one set. (CloudBolt's own get_power_schedule_stats
+    orders without the slot, so an off and an on in the same hour give
+    negative hours.)"""
+    if not on_times or not off_times:
+        return None
+    events = sorted(
+        [(d * 1440 + h * 60 + slot, 1) for d, h, slot in on_times]
+        + [(d * 1440 + h * 60 + slot, 0) for d, h, slot in off_times]
+    )
+    on_minutes = 0
+    for index, (minute, kind) in enumerate(events):
+        if kind != 1:
+            continue
+        following = events[(index + 1) % len(events)][0]
+        on_minutes += (following - minute) % MINUTES_PER_WEEK
+    return on_minutes / 60.0
+
+
+def _hours_text(value):
+    return "{:.2f}".format(value).rstrip("0").rstrip(".")
+
+
+def _schedule_hours(resource):
+    """{"on", "off"} text for hours per week, a dash for each when the
+    schedule has only on times or only off times. Reads the two schedule
+    fields directly."""
+    dash = {"on": "\u2014", "off": "\u2014"}
+    try:
+        on_times = [(r.day_of_week, r.hour, r.time_slot) for r in resource.power_on_scheduled_times.all()]
+        off_times = [(r.day_of_week, r.hour, r.time_slot) for r in resource.power_off_scheduled_times.all()]
+        hours_on = _hours_on_per_week(on_times, off_times)
+    except Exception:
+        logger.warning("Power schedule hours unavailable for resource %s", resource.id)
+        return dash
+    if hours_on is None:
+        return dash
+    return {"on": _hours_text(hours_on), "off": _hours_text(MINUTES_PER_WEEK / 60.0 - hours_on)}
+
+
+def _schedule_rows(resource):
+    """(has_schedule, time zone) from the resource's own schedule fields: a
+    schedule exists when it has on times or off times (the stock
+    has_power_schedule counts on times only)."""
+    try:
+        row = resource.power_on_scheduled_times.first() or resource.power_off_scheduled_times.first()
+    except Exception:
+        logger.warning("Power schedule rows unavailable for resource %s", resource.id, exc_info=True)
+        return False, ""
+    if row is None:
+        return False, ""
+    return True, getattr(row, "timezone", "") or ""
+
+
 def _power_schedule_context(resource, profile):
     aks = _aks()
     if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
@@ -1858,9 +1937,15 @@ def _power_schedule_context(resource, profile):
         cluster_json = aks.cluster_for_resource(resource).get()
     except Exception as exc:
         logger.info("Cluster read for the power schedule of resource %s failed: %s", resource.id, exc)
-    status = status_for(resource, cluster_json=cluster_json) or {}
-    has_schedule = bool(status.get("has_schedule"))
-    tz_name = status.get("timezone") or ""
+    try:
+        status = status_for(resource, cluster_json=cluster_json) or {}
+    except Exception:
+        # A half-synced module must never fail the tab.
+        logger.exception("Power schedule status failed for resource %s", resource.id)
+        status = {}
+    rows_exist, rows_zone = _schedule_rows(resource)
+    has_schedule = bool(status.get("has_schedule")) or rows_exist
+    tz_name = (status.get("timezone") or rows_zone or "") if has_schedule else ""
 
     envelope = ""
     if has_schedule:
@@ -1876,14 +1961,34 @@ def _power_schedule_context(resource, profile):
         except NoReverseMatch:
             edit_url = ""
 
+    stopped = status.get("power_state") == "Stopped"
     if cluster_json is not None:
         props = cluster_json.get("properties") or {}
         power = _cluster_status(props.get("provisioningState"), (props.get("powerState") or {}).get("code"))
         power_hint = ""
+        try:
+            stopped = bool(aks.is_stopped(cluster_json))
+        except Exception:
+            logger.warning("Stopped check failed for resource %s", resource.id, exc_info=True)
     else:
         power = _power_pill(status.get("power_state"))
         power_hint = "Last known state; Azure could not be read just now."
     notice = _stopped_notice(resource, profile, cluster_json=cluster_json) if cluster_json is not None else None
+
+    # NOW: the live power state first, then what the schedule last did; the
+    # schedule text says so when the two no longer match.
+    state_text = _schedule_state_text(status)
+    if status.get("state") in SCHEDULE_STATES:
+        now_text = state_text
+    else:
+        live = "Stopped" if stopped else "Running" if power["style"] == "ok" else power["text"]
+        now_text = "{}. {}.".format(live, state_text)
+    if stopped:
+        now_icon, now_tone = "bi-moon-stars-fill", ""
+    elif power["style"] == "ok":
+        now_icon, now_tone = "bi-check-circle-fill", "aks-ok-icon"
+    else:
+        now_icon, now_tone = power["icon"], ""
 
     upcoming, next_time = "", _schedule_time(status.get("next_time_utc"), tz_name)
     if next_time and status.get("next_action") == "off":
@@ -1898,20 +2003,23 @@ def _power_schedule_context(resource, profile):
         "timezone": tz_name,
         "envelope": envelope,
         "edit_url": edit_url,
-        "power": power,
+        "now_text": now_text,
+        "now_icon": now_icon,
+        "now_tone": now_tone,
         "power_hint": power_hint,
-        "state_text": _schedule_state_text(status),
         "last_applied": _schedule_time(status.get("last_applied"), tz_name, with_date=True),
         "next": upcoming,
+        "hours": _schedule_hours(resource) if has_schedule else None,
+        # The node pools that come back at the next start, with their counts.
         "returns": [
             "{} ({})".format(name, (sizes or {}).get("count"))
             for name, sizes in sorted(saved.items())
             if (sizes or {}).get("count") not in (None, "")
-        ],
-        "engine_enabled": status.get("engine_enabled"),
+        ] if stopped else [],
+        # Only a job known to be disabled or missing is a warning; None means
+        # the lookup could not tell.
         "engine_missing": has_schedule and status.get("engine_enabled") is False,
         "job_name": getattr(aks, "RECURRING_JOB_NAME", "Stop and Start AKS Clusters on Power Schedule"),
-        "orphaned": bool(status.get("orphaned")),
     }
 
 
@@ -2351,7 +2459,7 @@ def _tab_context(resource):
     model=Resource,
     title="Cluster",
     delegate=ClusterTabDelegate,
-    description="Live AKS cluster status, essentials, properties, upgrades, and integrations",
+    description="Live AKS cluster status and summary, upgrades, baseline, and integrations",
     **_replaces("overview", "cluster")
 )
 def aks_cluster_tab(request, obj_id):
@@ -2418,13 +2526,8 @@ def aks_workloads_tab(request, obj_id):
 )
 def aks_groups_tab(request, obj_id):
     resource = get_object_or_404(Resource, pk=obj_id)
-    profile = request.get_user_profile()
     context = _tab_context(resource)
-    context.update({
-        "groups_url": reverse("azure_aks_cluster_groups_panel", args=[resource.id]),
-        "add_url": reverse("azure_aks_add_cluster_groups", args=[resource.id])
-        if _action_for(profile, resource, ACTION_MANAGE_GROUPS) else "",
-    })
+    context["groups_url"] = reverse("azure_aks_cluster_groups_panel", args=[resource.id])
     return render(request, TEMPLATES + "groups_tab.html", context)
 
 

@@ -21,39 +21,35 @@
       {% endif %}
     </div>
   </div>
-  <div class="aks-ess">
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Cluster" %}</dt>
-        <dd>{% if cluster_url %}<a href="{{ cluster_url }}">{{ cluster_name }}</a>{% else %}{{ cluster_name }}{% endif %}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Resource group" %}</dt>
-        <dd>{{ resource_group|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Location" %}</dt>
-        <dd>{{ location|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "CloudBolt environment" %}</dt>
-        <dd>{{ environment_name|default:"&mdash;" }}</dd>
-      </div>
-    </dl>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "API server address" %}</dt>
-        <dd class="aks-mono">{{ fqdn|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Authentication" %}</dt>
-        <dd>{{ auth_mode|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Network policy" %}</dt>
-        <dd>{{ network_policy|default:"&mdash;" }}</dd>
-      </div>
-    </dl>
+  <div class="aks-meta">
+    <div class="cell">
+      <div class="k">{% trans "Cluster" %}</div>
+      <div class="v">{% if cluster_url %}<a href="{{ cluster_url }}">{{ cluster_name }}</a>{% else %}{{ cluster_name }}{% endif %}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "Resource group" %}</div>
+      <div class="v">{{ resource_group|default:"&mdash;" }}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "Location" %}</div>
+      <div class="v">{{ location|default:"&mdash;" }}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "API server address" %}</div>
+      <div class="v aks-mono">{{ fqdn|default:"&mdash;" }}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "Authentication" %}</div>
+      <div class="v">{{ auth_mode|default:"&mdash;" }}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "Network policy" %}</div>
+      <div class="v">{{ network_policy|default:"&mdash;" }}</div>
+    </div>
+    <div class="cell">
+      <div class="k">{% trans "CloudBolt environment" %}</div>
+      <div class="v">{{ environment_name|default:"&mdash;" }}</div>
+    </div>
   </div>
 </div>
 

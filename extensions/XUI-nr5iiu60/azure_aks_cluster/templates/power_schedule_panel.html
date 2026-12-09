@@ -7,7 +7,7 @@
 
 {% if notice %}{% include "azure_aks_cluster/templates/_notice.html" %}{% endif %}
 
-{% if has_schedule and engine_missing %}
+{% if engine_missing %}
 <div class="aks-banner">
   <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
   <div class="aks-banner-body">
@@ -19,7 +19,9 @@
 </div>
 {% endif %}
 
-<div class="aks-cards">
+<div class="aks-ps">
+<div class="aks-ps-block">
+<div class="aks-ps-top">
   <div class="aks-card">
     <div class="aks-card-h">
       <span class="aks-card-t">{% trans "Schedule" %}</span>
@@ -47,43 +49,30 @@
     <div class="aks-card-h"><span class="aks-card-t">{% trans "Status" %}</span></div>
     <div class="aks-body aks-status">
       <div>
-        <div class="k">{% trans "Cluster power state" %}</div>
-        <div class="v">{% include "azure_aks_cluster/templates/_pill.html" with p=power %}</div>
+        <div class="k">{% trans "Now" %}</div>
+        <div class="v">
+          <i class="bi {{ now_icon }} {{ now_tone }}{% if now_icon == 'bi-arrow-repeat' %} aks-spin{% endif %}" aria-hidden="true"></i>
+          <span>{{ now_text }}</span>
+        </div>
         {% if power_hint %}<div class="aks-hint">{{ power_hint }}</div>{% endif %}
-      </div>
-      <div>
-        <div class="k">{% trans "Schedule state" %}</div>
-        <div class="v">{{ state_text }}</div>
         {% if last_applied %}<div class="aks-hint">{% trans "Last change applied" %} {{ last_applied }}</div>{% endif %}
+        {% if returns %}<div class="aks-hint">{% trans "Node pools that return at start (nodes)" %}: {{ returns|join:", " }}</div>{% endif %}
       </div>
       <div>
         <div class="k">{% trans "Next change" %}</div>
         <div class="v">{% if next %}<span>{{ next }}</span>{% else %}<span class="aks-muted">&mdash;</span>{% endif %}</div>
       </div>
-      {% if returns %}
-      <div>
-        <div class="k">{% trans "Node pools that return at start (nodes)" %}</div>
-        <div class="v">{{ returns|join:", " }}</div>
+      {% if hours %}
+      <div class="aks-status-pair">
+        <div><div class="k">{% trans "Hours on per week" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off per week" %}</div><div class="v">{{ hours.off }}</div></div>
       </div>
       {% endif %}
-      <div>
-        <div class="k">{% trans "Recurring job" %}</div>
-        <div class="v">
-          {% if engine_enabled %}
-            <span class="aks-pill aks-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Enabled" %}</span>
-          {% elif engine_enabled is None %}
-            <span class="aks-pill"><i class="bi bi-question-circle" aria-hidden="true"></i> {% trans "Unknown" %}</span>
-          {% else %}
-            <span class="aks-pill aks-pill-warn"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {% trans "Missing or disabled" %}</span>
-          {% endif %}
-        </div>
-        <div class="aks-hint">{{ job_name }}</div>
-      </div>
     </div>
   </div>
 </div>
 
-<div class="aks-card aks-card-narrow">
+<div class="aks-card aks-ps-help">
   <div class="aks-card-h"><span class="aks-card-t">{% trans "What the schedule does" %}</span></div>
   <ul class="aks-steps">
     <li>{% trans "At an off time the whole cluster is stopped, the control plane and every node pool. Pods stop and the nodes stop billing." %}</li>
@@ -92,5 +81,7 @@
     <li>{% trans "A manual start lasts until the next scheduled off." %}</li>
     <li>{% trans "Leave at least 30 minutes between an off and the next on." %}</li>
   </ul>
+</div>
+</div>
 </div>
 {% endif %}

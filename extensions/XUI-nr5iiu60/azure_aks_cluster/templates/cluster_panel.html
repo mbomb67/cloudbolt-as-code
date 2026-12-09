@@ -19,7 +19,7 @@
     <ul class="aks-issues">
       {% for job in jobs %}
       <li>
-        <span class="aks-pill aks-pill-live"><i class="bi bi-arrow-repeat aks-spin" aria-hidden="true"></i> {{ job.status }}</span>
+        <span class="aks-pill aks-pill-live"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {{ job.status }}</span>
         <a href="{{ job.url }}">{% trans "Job" %} {{ job.id }}</a>
         {% if job.label %}<span class="aks-muted">&middot; {{ job.label }}</span>{% endif %}
       </li>
@@ -29,260 +29,135 @@
 </div>
 {% endif %}
 
-{# ── Essentials, in the Azure portal's order ── #}
+{# ── Summary: one card of facts ── #}
 <div class="aks-card">
-  <div class="aks-card-h">
-    <span class="aks-card-t">{% trans "Essentials" %}</span>
-    <div class="aks-card-tools">
+<div class="aks-meta">
+  <div class="cell">
+    <div class="k">{% trans "Status" %}</div>
+    <div class="v">
       {% include "azure_aks_cluster/templates/_pill.html" with p=cluster.status %}
-      <span class="aks-pill" title="{% trans 'Pricing tier' %}"><i class="bi bi-tag" aria-hidden="true"></i> {{ cluster.tier }} {% trans "tier" %}</span>
-      {% if kubernetes.support %}
-      <span title="{{ kubernetes.support.hint }}">{% include "azure_aks_cluster/templates/_pill.html" with p=kubernetes.support.pill %}</span>
-      {% endif %}
+      {% if cluster.status_hint %}<div class="aks-hint">{{ cluster.status_hint }}</div>{% endif %}
     </div>
   </div>
 
-  <div class="aks-ess">
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Resource group" %}</dt>
-        <dd>{% if cluster.resource_group_url %}<a href="{{ cluster.resource_group_url }}" target="_blank" rel="noopener">{{ cluster.resource_group }}</a>{% else %}{{ cluster.resource_group|default:"&mdash;" }}{% endif %}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Status" %}</dt>
-        <dd>{{ cluster.status.text }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Location" %}</dt>
-        <dd>{{ cluster.location|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Subscription" %}</dt>
-        <dd>
-          {{ cluster.subscription_name|default:cluster.subscription_id }}
-          {% if cluster.subscription_name %}<div class="aks-hint aks-mono">{{ cluster.subscription_id }}</div>{% endif %}
-        </dd>
-      </div>
-    </dl>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Kubernetes version" %}</dt>
-        <dd>
-          {{ cluster.version|default:"&mdash;" }}
-          {% if upgrades.available %}<span class="aks-tag aks-tag-info">{% trans "Upgrade available" %}</span>{% endif %}
-        </dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "API server address" %}</dt>
-        <dd class="aks-mono">{{ cluster.api_server|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Network configuration" %}</dt>
-        <dd>{{ cluster.network|default:"&mdash;" }}{% if cluster.network_hint %}<div class="aks-hint">{{ cluster.network_hint }}</div>{% endif %}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Node pools" %}</dt>
-        <dd>{% blocktrans count n=cluster.pool_count %}{{ n }} node pool{% plural %}{{ n }} node pools{% endblocktrans %}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Pricing tier" %}</dt>
-        <dd>{{ cluster.tier }}{% if cluster.automatic %} <span class="aks-tag">{% trans "AKS Automatic" %}</span>{% endif %}</dd>
-      </div>
-    </dl>
+  <div class="cell">
+    <div class="k">{% trans "Kubernetes" %}</div>
+    <div class="v">
+      {{ cluster.version|default:"&mdash;" }}
+      {% if kubernetes.support %}<span title="{{ kubernetes.support.hint }}">{% include "azure_aks_cluster/templates/_pill.html" with p=kubernetes.support.pill %}</span>{% endif %}
+      {% if upgrades.available %}<span class="aks-tag aks-tag-info">{% trans "Upgrade available" %}</span>{% endif %}
+      {% if cluster.version_hint %}<div class="aks-hint">{{ cluster.version_hint }}</div>{% endif %}
+    </div>
+  </div>
+
+  <div class="cell">
+    <div class="k">{% trans "API server" %}</div>
+    <div class="v">
+      {% if cluster.api_server %}<span class="aks-mono">{{ cluster.api_server }}</span>{% else %}<span class="aks-muted">&mdash;</span>{% endif %}
+      <div class="aks-hint">{{ cluster.api_access }}</div>
+    </div>
+  </div>
+
+  <div class="cell">
+    <div class="k">{% trans "Networking" %}</div>
+    <div class="v">
+      {{ cluster.network|default:"&mdash;" }}
+      {% if cluster.network_hint %}<div class="aks-hint">{{ cluster.network_hint }}</div>{% endif %}
+    </div>
+  </div>
+
+  <div class="cell">
+    <div class="k">{% trans "Authentication" %}</div>
+    <div class="v">
+      {{ cluster.authentication }}
+      <div class="aks-hint">{{ cluster.local_accounts }}</div>
+    </div>
+  </div>
+
+  <div class="cell">
+    <div class="k">{% trans "Pricing tier" %}</div>
+    <div class="v">{{ cluster.tier }}{% if cluster.automatic %} <span class="aks-tag">{% trans "AKS Automatic" %}</span>{% endif %}</div>
+  </div>
+
+  <div class="cell">
+    <div class="k">{% trans "Resource group" %}</div>
+    <div class="v">
+      {% if cluster.resource_group_url %}<a href="{{ cluster.resource_group_url }}" target="_blank" rel="noopener">{{ cluster.resource_group }}</a>{% else %}{{ cluster.resource_group|default:"&mdash;" }}{% endif %}
+      {% if cluster.resource_group_hint %}<div class="aks-hint">{{ cluster.resource_group_hint }}</div>{% endif %}
+    </div>
+  </div>
+
+  {% if cluster.node_resource_group %}
+  <div class="cell">
+    <div class="k">{% trans "Node resource group" %}</div>
+    <div class="v aks-mono">{{ cluster.node_resource_group }}</div>
+  </div>
+  {% endif %}
+
+  <div class="cell">
+    <div class="k">{% trans "Node pools" %}</div>
+    <div class="v">{% blocktrans count n=cluster.pool_count %}{{ n }} node pool{% plural %}{{ n }} node pools{% endblocktrans %}</div>
   </div>
 </div>
+{% if warnings %}
+<div class="aks-note">
+  {% for warning in warnings %}<div><i class="bi bi-info-circle" aria-hidden="true"></i> {{ warning }}</div>{% endfor %}
+</div>
+{% endif %}
+</div>
 
-{# ── Upgrades ── #}
+{# ── Upgrades: only while a control-plane upgrade is offered or node pools are behind ── #}
+{% if upgrades.available or upgrades.pools_behind %}
 <div class="aks-card">
   <div class="aks-card-h">
     <span class="aks-card-t">{% trans "Upgrades" %}</span>
-    {% if upgrades.available %}
-      <span class="aks-pill aks-pill-live"><i class="bi bi-arrow-up-circle-fill" aria-hidden="true"></i> {% trans "Upgrade available" %}</span>
-    {% elif cluster.version %}
-      <span class="aks-pill aks-pill-ok"><i class="bi bi-check-circle" aria-hidden="true"></i> {% trans "No upgrade available" %}</span>
-    {% endif %}
     <div class="aks-card-tools">
       {% if upgrades.url %}
-      <a class="btn btn-sm {% if upgrades.available %}btn-primary{% else %}btn-outline-secondary{% endif %} open-dialog" href="{{ upgrades.url }}">
+      <a class="btn btn-sm btn-primary open-dialog" href="{{ upgrades.url }}">
         <i class="bi bi-arrow-up-circle" aria-hidden="true"></i> {% trans "Upgrade version" %}
       </a>
       {% endif %}
     </div>
   </div>
-  <div class="aks-ess">
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Kubernetes version" %}</dt>
-        <dd>
-          {{ cluster.version|default:"&mdash;" }}
-          {% if kubernetes.support %}<div class="aks-hint">{{ kubernetes.support.pill.text }} &middot; {{ kubernetes.support.hint }}</div>{% endif %}
-        </dd>
+  <div class="aks-meta">
+    {% if upgrades.targets %}
+    <div class="cell">
+      <div class="k">{% trans "Available versions" %}</div>
+      <div class="v">
+        <div class="aks-versions">
+          {% for t in upgrades.targets %}<span class="aks-tag {% if t.preview %}aks-tag-warn{% else %}aks-tag-info{% endif %}">{{ t.version }}{% if t.preview %} &middot; {% trans "preview" %}{% endif %}</span>{% endfor %}
+        </div>
       </div>
-      <div class="aks-kv">
-        <dt>{% trans "Available versions" %}</dt>
-        <dd>
-          {% if upgrades.targets %}
-          <div class="aks-versions">
-            {% for t in upgrades.targets %}<span class="aks-tag {% if t.preview %}aks-tag-warn{% else %}aks-tag-info{% endif %}">{{ t.version }}{% if t.preview %} &middot; {% trans "preview" %}{% endif %}</span>{% endfor %}
-          </div>
-          {% else %}
-          <span class="aks-muted">{% trans "None: the cluster runs the newest version AKS offers it" %}</span>
-          {% endif %}
-        </dd>
+    </div>
+    {% endif %}
+    {% if upgrades.pools_behind %}
+    <div class="cell">
+      <div class="k">{% trans "Node pools behind" %}</div>
+      <div class="v">
+        <span class="aks-tag aks-tag-warn">{{ upgrades.pools_behind|length }}</span> {{ upgrades.pools_behind|join:", " }}
+        <div class="aks-hint">{% trans "Upgrade them from the Node pools tab." %}</div>
       </div>
-    </dl>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Automatic upgrade" %}</dt>
-        <dd>{{ kubernetes.upgrade_channel|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Node pools behind" %}</dt>
-        <dd>
-          {% if upgrades.pools_behind %}
-            <span class="aks-tag aks-tag-warn">{{ upgrades.pools_behind|length }}</span> {{ upgrades.pools_behind|join:", " }}
-            <div class="aks-hint">{% trans "Upgrade them from the Node pools tab." %}</div>
-          {% else %}
-            <span class="aks-muted">{% trans "None" %}</span>
-          {% endif %}
-        </dd>
-      </div>
-    </dl>
+    </div>
+    {% endif %}
   </div>
+  {% if upgrades.targets %}
   <div class="aks-note">
+    <i class="bi bi-info-circle" aria-hidden="true"></i>
     {% if upgrades.auto %}
-      <i class="bi bi-info-circle" aria-hidden="true"></i>
-      {% blocktrans with channel=kubernetes.upgrade_channel %}Automatic upgrade is {{ channel }}: AKS upgrades the control plane and every node pool together, so a control-plane-only upgrade is refused while a channel is set.{% endblocktrans %}
+      {% blocktrans with channel=kubernetes.channel %}Automatic upgrade is {{ channel }}: AKS upgrades the control plane and every node pool together, so a control-plane-only upgrade is refused while a channel is set.{% endblocktrans %}
     {% else %}
-      <i class="bi bi-info-circle" aria-hidden="true"></i>
       {% trans "AKS upgrades one minor version at a time (LTS clusters may skip), so only the versions it allows from here are listed. Node pools can follow the control plane later." %}
     {% endif %}
   </div>
+  {% endif %}
 </div>
-
-{# ── Properties ── #}
-<div class="aks-props">
-  <div class="aks-card">
-    <div class="aks-card-h"><span class="aks-card-t">{% trans "Kubernetes" %}</span></div>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Kubernetes version" %}</dt>
-        <dd>
-          {{ cluster.version|default:"&mdash;" }}
-          {% if cluster.requested_version and cluster.requested_version != cluster.version %}<div class="aks-hint">{% trans "Requested" %} {{ cluster.requested_version }}</div>{% endif %}
-        </dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Version support" %}</dt>
-        <dd>
-          {% if kubernetes.support %}
-            {% include "azure_aks_cluster/templates/_pill.html" with p=kubernetes.support.pill %}
-            <div class="aks-hint">{{ kubernetes.support.hint }}</div>
-          {% else %}<span class="aks-muted">&mdash;</span>{% endif %}
-        </dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Support plan" %}</dt>
-        <dd>{{ kubernetes.support_plan|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Automatic upgrade" %}</dt>
-        <dd>{{ kubernetes.upgrade_channel|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Node security channel type" %}</dt>
-        <dd>{{ kubernetes.node_os_channel|default:"&mdash;" }}</dd>
-      </div>
-      {% if cluster.node_resource_group %}
-      <div class="aks-kv">
-        <dt>{% trans "Node resource group" %}</dt>
-        <dd>{{ cluster.node_resource_group }}</dd>
-      </div>
-      {% endif %}
-    </dl>
-  </div>
-
-  <div class="aks-card">
-    <div class="aks-card-h"><span class="aks-card-t">{% trans "Networking" %}</span></div>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Private cluster" %}</dt>
-        <dd>{% if networking.private %}{% trans "Enabled" %}{% else %}{% trans "Disabled" %}{% endif %}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Authorized IP ranges" %}</dt>
-        <dd>
-          {% if networking.authorized_ranges %}
-            {% for r in networking.authorized_ranges %}<div class="aks-mono">{{ r }}</div>{% endfor %}
-          {% elif networking.private %}
-            <span class="aks-muted">{% trans "Not applicable" %}</span>
-          {% else %}
-            <span class="aks-muted">{% trans "Not set: the API server accepts any address" %}</span>
-          {% endif %}
-        </dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Network policy" %}</dt>
-        <dd>{{ networking.policy|default:"None" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Network dataplane" %}</dt>
-        <dd>{{ networking.dataplane|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Pod CIDR" %}</dt>
-        <dd class="aks-mono">{{ networking.pod_cidr|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Service CIDR" %}</dt>
-        <dd class="aks-mono">{{ networking.service_cidr|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "DNS service IP" %}</dt>
-        <dd class="aks-mono">{{ networking.dns_service_ip|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Load balancer" %}</dt>
-        <dd>{{ networking.load_balancer|default:"&mdash;" }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Outbound type" %}</dt>
-        <dd>{{ networking.outbound|default:"&mdash;" }}</dd>
-      </div>
-    </dl>
-  </div>
-
-  <div class="aks-card">
-    <div class="aks-card-h"><span class="aks-card-t">{% trans "Security" %}</span></div>
-    <dl>
-      <div class="aks-kv">
-        <dt>{% trans "Authentication and Authorization" %}</dt>
-        <dd>{{ security.authentication }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Local accounts" %}</dt>
-        <dd>{{ security.local_accounts }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "Workload identity" %}</dt>
-        <dd>{{ security.workload_identity }}</dd>
-      </div>
-      <div class="aks-kv">
-        <dt>{% trans "OIDC issuer" %}</dt>
-        <dd>
-          {% if security.oidc_enabled %}{% trans "Enabled" %}{% else %}{% trans "Disabled" %}{% endif %}
-          {% if security.oidc_issuer %}<div class="aks-hint aks-mono">{{ security.oidc_issuer }}</div>{% endif %}
-        </dd>
-      </div>
-    </dl>
-  </div>
-</div>
+{% endif %}
 
 {# ── Baseline: the settings every cluster from the blueprint gets ── #}
 {% if baseline %}
 <div class="aks-flat">
   <div class="aks-card-h">
-    <span class="aks-card-t">{% trans "Baseline" %}</span>
+    <span class="aks-card-t">{% trans "Baseline" %} &middot; {{ baseline.rows|length }}</span>
     <div class="aks-card-tools">
       {% if baseline.apply_url %}
       <a class="btn btn-sm btn-primary open-dialog" href="{{ baseline.apply_url }}">
@@ -291,7 +166,6 @@
       {% endif %}
     </div>
   </div>
-  <div class="aks-note">{% trans "The settings every cluster from this blueprint gets. Other AKS add-ons are not installed by default." %}</div>
   <div class="table-responsive">
     <table class="aks-table">
       <thead>
@@ -306,26 +180,27 @@
         <tr>
           <td>{{ r.label }}{% if r.docs %} <a href="{{ r.docs }}" target="_blank" rel="noopener" aria-label="{% trans 'Documentation' %}"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>{% endif %}</td>
           <td>{% include "azure_aks_cluster/templates/_pill.html" with p=r.pill %}</td>
-          <td class="aks-muted">{{ r.detail|default:"" }}</td>
+          <td class="aks-muted aks-wrap">{{ r.detail|default:"" }}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  <div class="aks-note">{% trans "The settings every cluster from this blueprint gets. Other AKS add-ons are not installed by default." %}</div>
 </div>
 {% endif %}
 
-{# ── Integrations: the managed add-ons ── #}
+{# ── Integrations: the managed add-ons that are on ── #}
 <div class="aks-flat">
   <div class="aks-card-h">
-    <span class="aks-card-t">{% trans "Integrations" %}</span>
+    <span class="aks-card-t">{% trans "Integrations" %}{% if integrations %} &middot; {{ integrations|length }}{% endif %}</span>
   </div>
+  {% if integrations %}
   <div class="table-responsive">
     <table class="aks-table">
       <thead>
         <tr>
           <th>{% trans "Add-on" %}</th>
-          <th>{% trans "Status" %}</th>
           <th>{% trans "Details" %}</th>
         </tr>
       </thead>
@@ -333,27 +208,23 @@
         {% for a in integrations %}
         <tr>
           <td>{{ a.name }}</td>
-          <td>
-            {% if a.enabled %}
-              <span class="aks-pill aks-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Enabled" %}</span>
-            {% else %}
-              <span class="aks-pill"><i class="bi bi-dash-circle" aria-hidden="true"></i> {% trans "Not enabled" %}</span>
-            {% endif %}
-          </td>
-          <td class="aks-muted">{{ a.detail|default:"" }}</td>
+          <td class="aks-muted aks-wrap">{{ a.detail|default:"" }}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}
+  <div class="aks-empty">{% blocktrans with names=integrations_off|join:", " %}No managed add-ons are enabled. You can enable {{ names }} in the Azure portal.{% endblocktrans %}</div>
+  {% endif %}
 </div>
 
-{# ── Cluster extensions ── #}
+{# ── Cluster extensions: hidden when there are none ── #}
+{% if extensions %}
 <div class="aks-flat">
   <div class="aks-card-h">
     <span class="aks-card-t">{% trans "Cluster extensions" %} &middot; {{ extensions|length }}</span>
   </div>
-  {% if extensions %}
   <div class="table-responsive">
     <table class="aks-table">
       <thead>
@@ -378,15 +249,7 @@
       </tbody>
     </table>
   </div>
-  {% else %}
-  <div class="aks-empty">{% trans "No cluster extensions are installed." %}</div>
-  {% endif %}
 </div>
-
-{% if warnings %}
-<div class="aks-flat"><div class="aks-note">
-  {% for warning in warnings %}<div><i class="bi bi-info-circle" aria-hidden="true"></i> {{ warning }}</div>{% endfor %}
-</div></div>
 {% endif %}
 
 {% endif %}
