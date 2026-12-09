@@ -1,5 +1,5 @@
 """
-Teardown for the AWS EKS blueprint: node groups, the EBS volumes the cluster
+Teardown for the AWS EKS blueprint: the load balancer Services, node groups, the EBS volumes the cluster
 provisioned, the cluster, the cluster IAM role the build created, then the
 CloudBolt orchestrator, its environment, and the node group sub-resources.
 
@@ -158,6 +158,30 @@ def list_volumes(resource, warnings):
         return [], []
 
 
+def delete_load_balancers(resource, warnings):
+    """Delete the type LoadBalancer Services while the cluster still runs; returns the names deleted.
+
+    The controller that removes a load balancer needs the cluster, so this runs before the node groups go.
+    https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html
+    """
+    try:
+        deleted, failed = eks_addons.delete_load_balancer_services(resource, progress=set_progress)
+    except Exception as err:  # noqa: BLE001 - the teardown goes on without them
+        logger.exception("Could not remove the cluster's load balancer Services")
+        warnings.append(
+            "The cluster's Services could not be listed, so load balancers it created may be left in AWS "
+            f"({err}). Look for load balancers tagged with the cluster in the EC2 console."
+        )
+        return []
+    if failed:
+        warnings.append(
+            "These Services' load balancers may be left in AWS: "
+            + "; ".join(f"{name} ({reason})" for name, reason in failed.items())
+            + ". Delete them in the EC2 console."
+        )
+    return deleted
+
+
 def delete_volumes(resource, volumes, warnings):
     """Delete the volumes the cluster provisioned; returns the ids deleted."""
     if not volumes:
@@ -233,13 +257,15 @@ def run(job, resource, *args, **kwargs):
     aws_rh_id = resource.get_cf_values_as_dict().get("aws_rh_id")
     warnings = []
     deleted_volumes = []
+    deleted_services = []
     kept_volumes = []
 
     if aws_rh_id:
         aws_rh: AWSHandler = AWSHandler.objects.get(id=aws_rh_id)
         client = get_boto_client(aws_rh, resource, "eks")
 
-        # The Kubernetes API answers only while the cluster exists, so read the volumes first.
+        # The Kubernetes API answers, and the controller removes load balancers, only while the cluster runs.
+        deleted_services = delete_load_balancers(resource, warnings)
         volumes, kept_volumes = list_volumes(resource, warnings)
         delete_node_groups(client, resource)
         deleted_volumes = delete_volumes(resource, volumes, warnings)
@@ -257,6 +283,8 @@ def run(job, resource, *args, **kwargs):
     ).delete()
 
     output = "Kubernetes Cluster '{0}' deleted successfully".format(resource.name)
+    if deleted_services:
+        output += "; deleted load balancer Service(s): " + ", ".join(deleted_services)
     if deleted_volumes:
         output += f"; deleted {len(deleted_volumes)} EBS volume(s)"
     if kept_volumes:

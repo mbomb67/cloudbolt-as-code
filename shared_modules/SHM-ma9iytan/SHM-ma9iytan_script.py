@@ -1,5 +1,5 @@
 """
-EKS managed add-ons and EBS volume cleanup for the clusters the AWS EKS
+EKS managed add-ons, load balancer Service and EBS volume cleanup for the clusters the AWS EKS
 blueprint (BP-r5apcf7e) builds or discovers.
 
 Shared by the blueprint's Install Cluster Add-ons build item, the Install AWS
@@ -28,6 +28,9 @@ teardown item.
       Never returns FAILURE and never raises.
   addon_overview(resource)
       One dict per add-on (name, state, version, status) for a UI. Never raises.
+  delete_load_balancer_services(resource, progress=None)
+      Deletes the cluster's type LoadBalancer Services and waits until their
+      load balancers are gone; returns (deleted, failed) with namespace/name.
   cluster_ebs_volumes(resource)
       (deletable, kept): the EBS volumes behind the cluster's PersistentVolumes,
       split into those Kubernetes itself would delete and those it keeps.
@@ -834,4 +837,74 @@ def delete_ebs_volumes(resource, volumes, progress=None):
             break
         _say(progress, f"{len(todo)} EBS volume(s) still attached; waiting")
         time.sleep(VOLUME_POLL_SECONDS)
+    return deleted, failed
+
+
+LB_DELETE_SECONDS = 300  # one deadline for every Service
+LB_POLL_SECONDS = 10
+
+
+def delete_load_balancer_services(resource, progress=None):
+    """Delete the cluster's type LoadBalancer Services and wait until they are gone; returns (deleted, failed).
+
+    Names are "namespace/name". AWS says Services fronted by a load balancer must be deleted in Kubernetes before
+    the cluster so the load balancer and its resources are released:
+    https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html
+    The service controller puts the finalizer service.kubernetes.io/load-balancer-cleanup on every such Service, and
+    the Service is not removed until the cloud load balancer is deleted, so a Service that is gone means its load
+    balancer is gone:
+    https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/#garbage-collecting-load-balancers
+    Services API: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/
+    One shared deadline of five minutes covers every Service; any not gone by then, or whose delete failed, is in
+    failed with the reason. Raises only when the Services cannot be listed. Makes no AWS calls.
+    """
+    kube = _kube(resource)
+    services = []
+    token = None
+    while True:  # GET /api/v1/services lists every namespace
+        params = {"limit": 500}
+        if token:
+            params["continue"] = token
+        page = kube.get("/api/v1/services", params=params)
+        if page is None:
+            break
+        services.extend(page.get("items") or [])
+        token = (page.get("metadata") or {}).get("continue")
+        if not token:
+            break
+    deleted, failed, waiting = [], {}, {}
+    for svc in services:
+        if (svc.get("spec") or {}).get("type") != "LoadBalancer":
+            continue
+        meta = svc.get("metadata") or {}
+        namespace, name = meta.get("namespace"), meta.get("name")
+        label = f"{namespace}/{name}"
+        path = f"/api/v1/namespaces/{namespace}/services/{name}"
+        try:
+            kube.delete(path)  # DELETE; the finalizer keeps the object until the load balancer is removed
+        except Exception as exc:  # noqa: BLE001
+            failed[label] = f"could not delete the Service ({_readable(exc)})"
+            continue
+        _say(progress, f"Deleting Service {label} and waiting for its load balancer to go")
+        waiting[label] = path
+    deadline = time.time() + LB_DELETE_SECONDS
+    while waiting:
+        for label, path in list(waiting.items()):
+            try:
+                gone = kube.get(path) is None
+            except Exception as exc:  # noqa: BLE001
+                failed[label] = f"could not check the Service ({_readable(exc)})"
+                del waiting[label]
+                continue
+            if gone:
+                deleted.append(label)
+                del waiting[label]
+        if not waiting:
+            break
+        if time.time() > deadline:
+            for label in waiting:
+                failed[label] = ("the Service still exists after five minutes, so its load balancer may still be "
+                                 "in AWS")
+            break
+        time.sleep(LB_POLL_SECONDS)
     return deleted, failed
