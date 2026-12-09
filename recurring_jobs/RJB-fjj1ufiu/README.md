@@ -1,0 +1,25 @@
+# Scale AWS EKS Node Groups on Power Schedule
+
+Recurring job that makes an AWS EKS cluster follow CloudBolt's power schedule. At a scheduled off time it scales every managed node group of the cluster to zero nodes; at the next scheduled on time it restores the sizes it saved.
+
+## Contents
+| Role | ID | Name |
+|---|---|---|
+| Plugin | OHK-rbpqlnrs | Scale AWS EKS Node Groups on Power Schedule |
+| Shared module | SHM-uj1izdsm | eks_nodegroups (`apply_power_schedule`) |
+
+Schedule: `0,15,30,45 * * * *` (every 15 minutes). `allow_parallel_jobs` is false.
+
+## Setup
+1. The job imports enabled. Set the schedule on the cluster resource with CloudBolt's own power schedule dialog (on and off times, one time zone).
+2. Give the account CloudBolt uses for the cluster these AWS permissions: `eks:ListNodegroups`, `eks:DescribeNodegroup`, `eks:UpdateNodegroupConfig`, `eks:DescribeUpdate`.
+
+## Notes
+- Acts once per scheduled transition. A change is applied when its scheduled time passed within the last 60 minutes and has not been applied yet, so a missed run or an AWS error is retried on the next run, and a manual scale-up after the on time stays until the next off. A schedule saved at 5:30 PM with a 5:00 PM off scales down on the next run; saved after 6:00 PM it waits for the next day.
+- A schedule with only off times scales down and never restores; one with only on times never scales down.
+- Off saves each running node group's minimum and desired size, then sets both to 0 (maximum unchanged). Node groups already at 0 are skipped. On restores the saved sizes (desired capped at the current maximum) for node groups now at 0; node groups with nothing saved are left alone.
+- Every due cluster's node group updates are issued first, then one shared wait (8 minutes) covers them all; an update still running is checked again on the next run.
+- State lives in the cluster's `eks_schedule_state`, `eks_schedule_last_applied` and `eks_schedule_saved_sizes` parameters. The stamp is written only after every node group succeeded; a node group with an update in progress is reported and retried.
+- Pods owned by controllers (Deployments, StatefulSets, DaemonSets) come back when the nodes return. Standalone pods and running jobs do not.
+- While nodes are off, the EKS control plane, EBS volumes and load balancers keep billing.
+- The stock Auto-power control resources job only powers servers; this job is the engine for the cluster itself.

@@ -1,0 +1,105 @@
+{% load i18n %}
+{% if error %}
+<div class="eks-card">
+  {% include "aws_eks_cluster/templates/_alert.html" %}
+</div>
+{% else %}
+
+{% if orphaned_off %}
+<div class="eks-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="eks-banner-body">
+    <div class="eks-banner-t">{{ orphaned_text }}</div>
+  </div>
+</div>
+{% endif %}
+
+{% if has_schedule and engine_missing %}
+<div class="eks-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="eks-banner-body">
+    <div class="eks-banner-t">{% trans "This schedule is not being applied" %}</div>
+    <div class="eks-banner-s">
+      {% blocktrans with job=job_name %}The recurring job "{{ job }}" is missing or disabled, so the node groups keep their current size. An administrator can enable it under Admin &gt; Recurring Jobs.{% endblocktrans %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="eks-cards">
+  <div class="eks-card">
+    <div class="eks-card-h">
+      <span class="eks-card-t">{% trans "Schedule" %}</span>
+      <div class="eks-card-tools">
+        {% if edit_url %}
+        <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+          <i class="bi bi-pencil" aria-hidden="true"></i>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="eks-body">
+      {% if has_schedule %}
+        <input type="hidden" data-eks-ps-envelope value="{{ envelope }}">
+        <div data-eks-ps-summary></div>
+        <div class="eks-hint">{% blocktrans with tz=timezone %}All times are in the {{ tz }} time zone.{% endblocktrans %}</div>
+      {% else %}
+        <div class="v">{% trans "No power schedule set" %}</div>
+        {% if edit_url %}<div class="eks-hint">{% trans "Use the pencil above to add one." %}</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if status %}
+  <div class="eks-card">
+    <div class="eks-card-h"><span class="eks-card-t">{% trans "Status" %}</span></div>
+    <div class="eks-meta">
+      <div class="cell">
+        <div class="k">{% trans "Now" %}</div>
+        <div class="v">
+          {% if status.scaled %}
+            <span class="eks-pill"><i class="bi bi-moon-stars-fill" aria-hidden="true"></i> {{ status.text }}</span>
+          {% else %}
+            <span class="eks-pill eks-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ status.text }}</span>
+          {% endif %}
+          {% if status.last_applied %}<div class="eks-hint">{% trans "Last change applied" %} {{ status.last_applied }}</div>{% endif %}
+          {% if status.saved %}<div class="eks-hint">{% trans "Sizes saved for the next start (desired nodes)" %}: {{ status.saved|join:", " }}</div>{% endif %}
+        </div>
+      </div>
+      <div class="cell">
+        <div class="k">{% trans "Next change" %}</div>
+        <div class="v">{% if status.next %}{{ status.next }}{% else %}<span class="eks-muted">&mdash;</span>{% endif %}</div>
+      </div>
+      {% if hours %}
+      <div class="cell">
+        <div class="k">{% trans "Hours on per week" %}</div>
+        <div class="v">{{ hours.on }}</div>
+      </div>
+      <div class="cell">
+        <div class="k">{% trans "Hours off per week" %}</div>
+        <div class="v">{{ hours.off }}</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% elif hours and has_schedule %}
+  <div class="eks-card">
+    <div class="eks-card-h"><span class="eks-card-t">{% trans "Per week" %}</span></div>
+    <div class="eks-meta">
+      <div class="cell"><div class="k">{% trans "Hours on" %}</div><div class="v">{{ hours.on }}</div></div>
+      <div class="cell"><div class="k">{% trans "Hours off" %}</div><div class="v">{{ hours.off }}</div></div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="eks-card eks-card-narrow">
+  <div class="eks-card-h"><span class="eks-card-t">{% trans "What the schedule does" %}</span></div>
+  <ul class="eks-steps">
+    <li>{% trans "At an off time every node group is scaled to zero and all pods stop." %}</li>
+    <li>{% trans "At an on time the previous sizes are restored, and pods owned by Deployments, StatefulSets and DaemonSets start again. Standalone pods and running jobs do not come back." %}</li>
+    <li>{% trans "The control plane, EBS volumes and load balancers keep billing while the nodes are off." %}</li>
+    <li>{% trans "A manual scale-up outside hours stays until the next scheduled change." %}</li>
+  </ul>
+</div>
+{% endif %}

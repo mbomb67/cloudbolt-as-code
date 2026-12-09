@@ -1,7 +1,12 @@
 """
-Teardown for the AWS EKS blueprint: node groups, cluster, the cluster IAM role
-the build created, then the CloudBolt orchestrator, its environment, and the
-node group sub-resources.
+Teardown for the AWS EKS blueprint: node groups, the EBS volumes the cluster
+provisioned, the cluster, the cluster IAM role the build created, then the
+CloudBolt orchestrator, its environment, and the node group sub-resources.
+
+The volumes are listed through the Kubernetes API before the node groups go
+and deleted once the node groups are gone (they are detached then). A volume
+that cannot be listed or deleted never fails the teardown: the item ends with a
+warning that names what was left behind.
 """
 
 import time
@@ -13,6 +18,7 @@ from containerorchestrators.kuberneteshandler.models import Kubernetes
 from infrastructure.models import Environment
 from resourcehandlers.aws.models import AWSHandler
 from resources.models import Resource
+from shared_modules import eks_addons
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
@@ -139,6 +145,34 @@ def delete_cluster_role(aws_rh, resource):
             raise
 
 
+def list_volumes(resource, warnings):
+    """(deletable, kept) EBS volumes of the cluster's PersistentVolumes; empty when they cannot be read."""
+    try:
+        return eks_addons.cluster_ebs_volumes(resource)
+    except Exception as err:  # noqa: BLE001 - the teardown goes on without them
+        logger.exception("Could not list the cluster's EBS volumes")
+        warnings.append(
+            "The cluster's EBS volumes could not be listed, so any volumes it provisioned were not deleted "
+            f"({err}). Look for volumes tagged with the cluster in the EC2 console."
+        )
+        return [], []
+
+
+def delete_volumes(resource, volumes, warnings):
+    """Delete the volumes the cluster provisioned; returns the ids deleted."""
+    if not volumes:
+        return []
+    set_progress(f"Deleting {len(volumes)} EBS volume(s) the cluster provisioned")
+    deleted, failed = eks_addons.delete_ebs_volumes(resource, volumes, progress=set_progress)
+    if failed:
+        warnings.append(
+            "These EBS volumes were left behind: "
+            + "; ".join(f"{vid} ({reason})" for vid, reason in failed.items())
+            + ". Delete them in the EC2 console."
+        )
+    return deleted
+
+
 def delete_orchestrator(resource):
     """
     Remove the Kubernetes orchestrator and the Environment the build created
@@ -197,12 +231,18 @@ def run(job, resource, *args, **kwargs):
         )
 
     aws_rh_id = resource.get_cf_values_as_dict().get("aws_rh_id")
+    warnings = []
+    deleted_volumes = []
+    kept_volumes = []
 
     if aws_rh_id:
         aws_rh: AWSHandler = AWSHandler.objects.get(id=aws_rh_id)
         client = get_boto_client(aws_rh, resource, "eks")
 
+        # The Kubernetes API answers only while the cluster exists, so read the volumes first.
+        volumes, kept_volumes = list_volumes(resource, warnings)
         delete_node_groups(client, resource)
+        deleted_volumes = delete_volumes(resource, volumes, warnings)
         delete_cluster(client, resource)
         delete_cluster_role(aws_rh, resource)
     else:
@@ -216,8 +256,13 @@ def run(job, resource, *args, **kwargs):
         parent_resource=resource, resource_type__name="eks_nodegroup"
     ).delete()
 
-    return (
-        "SUCCESS",
-        "Kubernetes Cluster '{0}' deleted successfully".format(resource.name),
-        "",
-    )
+    output = "Kubernetes Cluster '{0}' deleted successfully".format(resource.name)
+    if deleted_volumes:
+        output += f"; deleted {len(deleted_volumes)} EBS volume(s)"
+    if kept_volumes:
+        output += "; kept on purpose: " + ", ".join(
+            f"{v['volume_id']} ({v['reason']})" for v in kept_volumes
+        )
+    if warnings:
+        return "WARNING", output, " ".join(warnings)
+    return "SUCCESS", output, ""

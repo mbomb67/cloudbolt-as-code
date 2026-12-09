@@ -41,6 +41,12 @@ Namespace blueprint (BP-e4c0q58z):
   persistent volume claims, and recent warning events. No logs, Secrets or
   ConfigMaps, and no buttons that change the cluster.
 
+- Power Schedule: CloudBolt's own weekly power schedule for the cluster, with
+  the state the node-group scheduling job last applied (eks_nodegroups shared
+  module); the Cluster and Node groups tabs note when it holds the node groups
+  at zero. The add-on table also lists default add-ons that are self-managed
+  or missing (eks_addons shared module) with an Install cluster add-ons button.
+
 Every button starts one of the blueprint's resource actions as a CloudBolt
 job (Update EKS Version, Upgrade AWS EKS Nodegroup, Scale AWS EKS Nodegroup,
 Delete AWS EKS Nodegroup, Update AWS EKS Add-on, Manage AWS EKS Cluster
@@ -75,13 +81,14 @@ import inspect
 import re
 import threading
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from botocore.exceptions import BotoCoreError, ClientError
 from accounts.models import Group
 from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, format_html_join
 
 from cbhooks.models import ResourceAction
@@ -120,6 +127,16 @@ ACTION_MANAGE_NAMESPACE_ACCESS = "Manage AWS EKS Namespace Access"
 ACTION_MANAGE_PIPELINE_IDENTITY = "Manage AWS EKS Namespace Pipeline Identity"
 ACTION_REQUEST_QUOTA_CHANGE = "Request AWS EKS Namespace Quota Change"
 ACTION_MANAGE_GROUPS = "Manage AWS EKS Cluster Groups"
+ACTION_INSTALL_ADDONS = "Install AWS EKS Cluster Add-ons"
+
+# CloudBolt's own permissions for a resource's power schedule, and the URL
+# name of the stock dialog that edits it (resources/views.py
+# resource_edit_power_schedule). The dialog needs no servers on the resource.
+PERM_VIEW_POWER_SCHEDULE = "resource.view_power_schedule"
+PERM_MANAGE_POWER_SCHEDULE = "resource.manage_power_schedule"
+EDIT_POWER_SCHEDULE_URL = "resource_edit_power_schedule"
+# Name of the recurring job that applies the schedule to the node groups.
+POWER_SCHEDULE_JOB = "Scale AWS EKS Node Groups on Power Schedule"
 
 # amiType EKS reports for a node group whose launch template names its own
 # AMI; UpdateNodegroupVersion cannot move those, so no Upgrade button.
@@ -601,12 +618,14 @@ def _addons_context(resource, profile):
     can_upgrade = _action_for(profile, resource, ACTION_UPDATE_ADDON) is not None
 
     rows = []
+    managed_info = {}
     updates_available = 0
     # https://docs.aws.amazon.com/eks/latest/APIReference/API_ListAddons.html
     for addon_name in sorted(_paginate(client.list_addons, "addons", clusterName=name)):
         # https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeAddon.html
         addon = client.describe_addon(clusterName=name, addonName=addon_name)["addon"]
         installed = addon.get("addonVersion") or ""
+        managed_info[addon_name] = {"version": installed, "status": addon.get("status") or ""}
         latest, default = None, None
         try:
             versions, default = _compatible_addon_versions(client, addon_name, kubernetes_version)
@@ -633,12 +652,67 @@ def _addons_context(resource, profile):
                 else ""
             ),
         })
+    extra_rows = _default_addon_rows(resource, managed_info)
+    install_url = _action_url(profile, resource, ACTION_INSTALL_ADDONS) if extra_rows else ""
     return {
         "rows": rows,
+        "extra_rows": extra_rows,
+        "total": len(rows) + len(extra_rows),
+        # Add-ons that are on the cluster: managed plus self-managed, not the missing ones.
+        "count": len(rows) + sum(1 for r in extra_rows if r["self_managed"]),
         "kubernetes_version": kubernetes_version,
         "updates_available": updates_available,
+        # CloudBolt's own run dialog; empty when the action is not synced to
+        # the cluster's blueprint or the viewer may not run it.
+        "install_url": install_url,
+        "install_hint": bool(extra_rows) and not install_url,
+        "install_action": ACTION_INSTALL_ADDONS,
         "warnings": warnings,
     }
+
+
+SELF_MANAGED_HINT = (
+    "Installed by EKS at cluster creation; convert it to a managed add-on to upgrade it from here."
+)
+
+
+def _default_addon_rows(resource, managed):
+    """Default add-ons that are self-managed or not installed, from the
+    eks_addons shared module's addon_overview, for the add-on table.
+
+    Imported here so the table behaves as before on an appliance that does
+    not have the module or its Install AWS EKS Cluster Add-ons action. The
+    module reads AWS and, for the networking add-ons, the cluster API, which
+    is why this runs in the asynchronous panel. Managed add-ons are skipped
+    (the table lists them from its own read, which is also what the module
+    is given, so AWS is not read twice and a failed module read cannot
+    mislabel an add-on)."""
+    try:
+        from shared_modules.eks_addons import addon_overview
+    except ImportError:
+        return []
+    try:
+        try:
+            overview = addon_overview(resource, managed) or []
+        except TypeError:
+            # An older copy of the module without the managed argument.
+            overview = addon_overview(resource) or []
+    except Exception:
+        logger.exception("Add-on overview failed for resource %s", resource.id)
+        return []
+    rows = []
+    for item in overview:
+        name = item.get("name") or ""
+        state = item.get("state")
+        if not name or name in managed or state not in ("self-managed", "missing"):
+            continue
+        rows.append({
+            "name": name,
+            "self_managed": state == "self-managed",
+            "version": item.get("version") or "",
+            "hint": SELF_MANAGED_HINT if state == "self-managed" else "",
+        })
+    return rows
 
 
 def _asg_counts(resource, asg_names, warnings):
@@ -1408,6 +1482,170 @@ def namespace_workloads_panel(request, resource_id):
 
 
 # ---------------------------------------------------------------------------
+# Power Schedule tab
+# ---------------------------------------------------------------------------
+# The schedule itself is CloudBolt's own: the fields every Resource carries,
+# edited with the stock dialog (resource_edit_power_schedule), which works on
+# a resource without servers. The built-in tab is hidden on such a resource,
+# so this tab shows the same weekly summary. The recurring job named in
+# POWER_SCHEDULE_JOB reads the schedule and scales the node groups; the
+# eks_nodegroups shared module reports what it last did.
+def _power_schedule_status(resource):
+    """The eks_nodegroups module's power_schedule_status dict, or None when
+    the module (or the function, on an older copy) is not on this CloudBolt."""
+    try:
+        from shared_modules.eks_nodegroups import power_schedule_status
+    except ImportError:
+        return None
+    except Exception:
+        # A half-synced or broken module must never fail a tab.
+        logger.warning("The eks_nodegroups shared module could not be imported", exc_info=True)
+        return None
+    try:
+        return power_schedule_status(resource)
+    except Exception:
+        logger.exception("Power schedule status failed for resource %s", resource.id)
+        return None
+
+
+def _schedule_time(iso_utc, tz_name, with_date=False):
+    """An ISO UTC time (2026-12-14T14:00:00Z) as 'Monday 8:00 AM' in the
+    schedule's time zone, or '' when it cannot be read."""
+    try:
+        when = datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return ""
+    suffix = ""
+    try:
+        local = when.astimezone(ZoneInfo(tz_name))
+    except Exception:
+        # No usable zone: say so rather than print UTC under another zone's name.
+        local, suffix = when, " UTC"
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    if with_date:
+        return "{} {}, {}{}".format(local.strftime("%a"), local.strftime("%b %d"), clock, suffix)
+    return "{} {}{}".format(local.strftime("%A"), clock, suffix)
+
+
+# The schedule was removed while the node groups were scaled to zero: the job
+# acts only on schedule boundaries, so nothing will start them again.
+ORPHANED_OFF_TEXT = (
+    "Node groups are still scaled to zero from a power schedule that has since been removed. "
+    "They will not restart by themselves; scale them up with Scale AWS EKS Nodegroup."
+)
+
+
+def _schedule_notice(resource):
+    """One line for the top of the Cluster and Node groups tabs while the
+    power schedule holds the node groups at zero, else ''. Reads the database
+    only, no AWS."""
+    try:
+        status = _power_schedule_status(resource)
+        if not status or status.get("state") != "off":
+            return ""
+        if not status.get("has_schedule"):
+            return ORPHANED_OFF_TEXT
+        text = "Node groups are scaled to zero by the power schedule"
+        if status.get("next_action") == "on":
+            when = _schedule_time(status.get("next_time_utc"), status.get("timezone"))
+            if when:
+                return "{} until {}.".format(text, when)
+        return text + "."
+    except Exception:
+        logger.warning("Power schedule notice unavailable for resource %s", resource.id, exc_info=True)
+        return ""
+
+
+def _power_schedule_context(resource, profile):
+    if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
+        raise EKSError("You do not have permission to view this resource's power schedule.")
+    raw = _power_schedule_status(resource)
+    # A schedule exists when it has on times or off times, as the engine reads
+    # it (the stock has_power_schedule counts on times only).
+    if raw is not None:
+        has_schedule = bool(raw.get("has_schedule"))
+    else:
+        has_schedule = bool(
+            resource.power_on_scheduled_times.exists() or resource.power_off_scheduled_times.exists()
+        )
+    tz_name = ""
+    if has_schedule:
+        tz_name = (raw or {}).get("timezone") or ""
+        if not tz_name:
+            row = resource.power_on_scheduled_times.first() or resource.power_off_scheduled_times.first()
+            tz_name = row.timezone if row is not None else resource.power_schedule_timezone
+
+    envelope = ""
+    if has_schedule:
+        try:
+            envelope = resource.power_schedule_envelope()
+        except Exception:
+            logger.exception("Could not build the power schedule envelope of resource %s", resource.id)
+
+    edit_url = ""
+    if _has_permission(profile, PERM_MANAGE_POWER_SCHEDULE, resource):
+        try:
+            edit_url = reverse(EDIT_POWER_SCHEDULE_URL, args=[resource.id])
+        except NoReverseMatch:
+            edit_url = ""
+
+    status = None
+    # True only when the lookup worked and found the job missing or disabled;
+    # None means the module could not tell.
+    engine_missing = False
+    hours = None
+    orphaned_off = raw is not None and not has_schedule and raw.get("state") == "off"
+    if has_schedule:
+        if raw is not None:
+            engine_missing = raw.get("engine_enabled") is False
+            state = raw.get("state")
+            upcoming = ""
+            when = _schedule_time(raw.get("next_time_utc"), tz_name)
+            if when and raw.get("next_action") == "off":
+                upcoming = "Scales to zero {}".format(when)
+            elif when and raw.get("next_action") == "on":
+                upcoming = "Starts {}".format(when)
+            saved = raw.get("saved_sizes") or {}
+            status = {
+                "scaled": state == "off",
+                "text": (
+                    "Node groups are scaled to zero by the schedule" if state == "off"
+                    else "Node groups are running" if state == "on"
+                    else "Node groups run at their normal size; the schedule has not changed them yet"
+                ),
+                "next": upcoming,
+                "last_applied": _schedule_time(raw.get("last_applied"), tz_name, with_date=True),
+                "saved": [
+                    "{} ({})".format(name, (sizes or {}).get("desired"))
+                    for name, sizes in sorted(saved.items())
+                ] if state == "off" else [],
+            }
+        # Hours only: the stats' cost rows price servers, which a cluster has none of.
+        try:
+            stats = resource.get_power_schedule_stats()
+            hours = {"on": "{:g}".format(stats["hours_on"]), "off": "{:g}".format(stats["hours_off"])}
+        except Exception:
+            logger.warning("Power schedule hours unavailable for resource %s", resource.id)
+
+    return {
+        "has_schedule": has_schedule,
+        "timezone": tz_name,
+        "envelope": envelope,
+        "edit_url": edit_url,
+        "status": status,
+        "hours": hours,
+        "engine_missing": engine_missing,
+        "orphaned_off": orphaned_off,
+        "orphaned_text": ORPHANED_OFF_TEXT,
+        "job_name": POWER_SCHEDULE_JOB,
+    }
+
+
+def power_schedule_panel(request, resource_id):
+    return _panel(request, resource_id, "power_schedule_panel.html", _power_schedule_context)
+
+
+# ---------------------------------------------------------------------------
 # Dialogs that start the blueprint's resource actions as jobs
 # ---------------------------------------------------------------------------
 def _dialog_message(title, text, css="text-danger"):
@@ -1882,6 +2120,19 @@ class EKSTabDelegate(TabExtensionDelegate):
         return shown
 
 
+class PowerScheduleTabDelegate(EKSTabDelegate):
+    """Clusters, for viewers who may see the resource's power schedule. Not
+    when the resource has servers: CloudBolt then shows its own Power Schedule
+    tab, which takes the same slug (power-schedule)."""
+
+    def should_display(self):
+        if not super().should_display():
+            return False
+        if self.instance.server_set.exclude(status="HISTORICAL").exists():
+            return False
+        return _has_permission(self.viewer, PERM_VIEW_POWER_SCHEDULE, self.instance)
+
+
 class NamespaceTabDelegate(TabExtensionDelegate):
     """Namespace landing zones of the AWS EKS Namespace blueprint."""
 
@@ -1938,6 +2189,7 @@ def cluster_tab(request, obj_id):
         "profile": request.get_user_profile(),
         "cluster_url": reverse("aws_eks_cluster_panel", args=[resource.id]),
         "addons_url": reverse("aws_eks_addons_panel", args=[resource.id]),
+        "schedule_notice": _schedule_notice(resource),
     })
     return render(request, TEMPLATES + "overview_tab.html", context)
 
@@ -1957,6 +2209,7 @@ def nodegroups_tab(request, obj_id):
         "nodegroups_url": reverse("aws_eks_nodegroups_panel", args=[resource.id]),
         "add_url": _action_url(profile, resource, ACTION_ADD_NODEGROUP),
         "sync_url": _action_url(profile, resource, ACTION_LIST_NODEGROUPS),
+        "schedule_notice": _schedule_notice(resource),
     })
     return render(request, TEMPLATES + "nodegroups_tab.html", context)
 
@@ -1999,6 +2252,19 @@ def groups_tab(request, obj_id):
     context = _tab_context(resource)
     context["groups_url"] = reverse("aws_eks_groups_panel", args=[resource.id])
     return render(request, TEMPLATES + "groups_tab.html", context)
+
+
+@tab_extension(
+    model=Resource,
+    title="Power Schedule",
+    delegate=PowerScheduleTabDelegate,
+    description="Weekly power schedule that scales the node groups to zero and back, with its current state",
+)
+def power_schedule_tab(request, obj_id):
+    resource = get_object_or_404(Resource, pk=obj_id)
+    context = _tab_context(resource)
+    context["schedule_url"] = reverse("aws_eks_power_schedule_panel", args=[resource.id])
+    return render(request, TEMPLATES + "power_schedule_tab.html", context)
 
 
 @tab_extension(
