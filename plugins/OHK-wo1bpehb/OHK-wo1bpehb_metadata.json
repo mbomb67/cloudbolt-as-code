@@ -46,6 +46,7 @@
     "dependencies": {
         "sharedModules": [
             "shared_modules/SHM-2fd3bhsz",
+            "shared_modules/SHM-ma9iytan",
             "shared_modules/SHM-sa5yqm9j",
             "shared_modules/SHM-sihzp1eu",
             "shared_modules/SHM-uj1izdsm"

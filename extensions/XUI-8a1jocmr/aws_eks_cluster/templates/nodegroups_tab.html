@@ -2,6 +2,12 @@
 {% include "aws_eks_cluster/templates/_assets.html" %}
 
 <div id="eksx-nodegroups" class="eksx">
+  {% if schedule_notice %}
+  <div class="eks-banner eks-banner-info">
+    <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
+    <div class="eks-banner-body"><div class="eks-banner-t">{{ schedule_notice }}</div></div>
+  </div>
+  {% endif %}
   <div class="eks-flat">
     <div class="eks-hero-top">
       <div>

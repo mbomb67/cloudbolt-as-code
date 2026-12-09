@@ -1,0 +1,52 @@
+{
+    "action_input_default_values": [],
+    "action_inputs": [
+        {
+            "allow-multiple": false,
+            "available-all-servers": false,
+            "description": "Replaces the self-managed vpc-cni, coredns and kube-proxy with EKS managed add-ons. This resets their settings to the EKS defaults, so hand-made changes to them are lost. Leave off to install only the other add-ons.",
+            "field-dependency-controlling-set": [],
+            "field-dependency-dependent-set": [],
+            "global-options": [],
+            "hide-if-default-value": false,
+            "id": "CF-q4e7ocku",
+            "label": "Convert networking add-ons to managed",
+            "name": "adopt_networking",
+            "placeholder": null,
+            "relevant-osfamilies": [],
+            "required": false,
+            "show-as-attribute": false,
+            "show-on-servers": false,
+            "type": "BOOL",
+            "value-pattern-string": null
+        }
+    ],
+    "allow_scheduling": false,
+    "always_allow_to_run": false,
+    "auto_submit_order": false,
+    "dangerous": false,
+    "dependencies": {
+        "hook": "plugins/OHK-e1h0n9va"
+    },
+    "dialog_message": "Installs the default EKS add-ons the cluster does not have yet. Converting the networking add-ons replaces the self-managed vpc-cni, coredns and kube-proxy and can reset settings made by hand.",
+    "dialog_title_template": "",
+    "enabled": true,
+    "extra_classes": "fas fa-puzzle-piece",
+    "hide_from_mcp": false,
+    "id": "RSA-cndywtma",
+    "is_synchronous": false,
+    "label": "Install AWS EKS Cluster Add-ons",
+    "last_updated": null,
+    "list_view_visible": true,
+    "mcp_destructive_hint": null,
+    "mcp_idempotent_hint": null,
+    "mcp_open_world_hint": null,
+    "mcp_read_only_hint": null,
+    "mcp_tool_description": "",
+    "mcp_tool_name": "",
+    "mcp_tool_title": "",
+    "new_tab_url": null,
+    "requires_approval": false,
+    "sequence": null,
+    "submit_button_label": ""
+}

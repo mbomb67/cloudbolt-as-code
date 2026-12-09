@@ -6,7 +6,7 @@ Day-2 action on the AWS EKS cluster blueprint ([BP-r5apcf7e](../../blueprints/BP
 | Role | ID | Name |
 |---|---|---|
 | Plugin | OHK-wo1bpehb | Manage JupyterHub |
-| Shared modules | SHM-2fd3bhsz, SHM-sihzp1eu, SHM-sa5yqm9j, SHM-uj1izdsm | Helm in a Job, hub client, EKS helpers |
+| Shared modules | SHM-2fd3bhsz, SHM-sihzp1eu, SHM-ma9iytan, SHM-sa5yqm9j, SHM-uj1izdsm | Helm in a Job, hub client, EKS add-ons, EKS helpers |
 
 Inputs: Operation (Install or upgrade, Uninstall) and TLS Secret Name (optional).
 
@@ -27,7 +27,7 @@ Deleting the cluster without running Uninstall first leaves the load balancer be
 
 ## Prerequisites
 - Cluster admin through the cluster's CloudBolt container orchestrator.
-- The cluster's AWS handler can call `iam:GetRole`, `iam:CreateRole`, `iam:UpdateAssumeRolePolicy`, `iam:AttachRolePolicy`, `iam:PassRole`, `eks:DescribeAddon`, `eks:CreateAddon` and `eks:CreatePodIdentityAssociation` (only needed when the EBS CSI driver is missing).
+- The cluster's AWS handler can call `iam:GetRole`, `iam:CreateRole`, `iam:TagRole`, `iam:UpdateAssumeRolePolicy`, `iam:AttachRolePolicy`, `iam:PassRole`, `eks:DescribeCluster`, `eks:DescribeAddon`, `eks:DescribeAddonVersions`, `eks:CreateAddon` and `eks:CreatePodIdentityAssociation` (only needed when the EBS CSI driver is missing; clusters built by the AWS EKS blueprint already have it).
 - The load balancer is internal: CloudBolt needs a network route to the cluster's subnets.
 - Outbound access from the cluster to `hub.jupyter.org`, `quay.io` and `registry.k8s.io`, unless you mirror them. Helm uses the image already used by the StormForge content, or the `stormforge_helm_image` environment parameter.
 
