@@ -21,12 +21,30 @@
             "tier_type": "plugin"
         },
         {
+            "action_name": "Apply Cluster Baseline",
+            "continue_on_failure": true,
+            "dependencies": {
+                "hook": "plugins/OHK-7u62sky9"
+            },
+            "deploy_seq": 2,
+            "description": "Checks the cluster's baseline add-ons and settings and makes standard-rwo the default StorageClass; a problem is a warning.",
+            "enabled": true,
+            "execute_in_parallel": false,
+            "id": "BDI-domugs6t",
+            "name": "Apply Cluster Baseline",
+            "parameter_defaults": [],
+            "rate": null,
+            "run_on_scale_up": true,
+            "show_on_order_form": false,
+            "tier_type": "plugin"
+        },
+        {
             "action_name": "Install StormForge Agent",
             "continue_on_failure": true,
             "dependencies": {
                 "hook": "plugins/OHK-8mtfn5x1"
             },
-            "deploy_seq": 2,
+            "deploy_seq": 3,
             "description": "Installs the StormForge agent and registers the cluster with StormForge; a problem is a warning.",
             "enabled": true,
             "execute_in_parallel": false,
@@ -40,7 +58,7 @@
         }
     ],
     "deployment_permissions": [],
-    "description": "Creates, deletes, and discovers Google Kubernetes Engine Standard clusters with Dataplane V2 and Workload Identity Federation, with day-2 actions to add, list, scale, upgrade, and delete node pools, upgrade the cluster's Kubernetes version, create namespace landing zones, and choose the CloudBolt groups that may order namespaces on the cluster.",
+    "description": "Creates, deletes, and discovers Google Kubernetes Engine Standard clusters with Dataplane V2, Workload Identity Federation, and a baseline of add-ons and settings, with day-2 actions to add, list, scale, upgrade, and delete node pools, apply the baseline to an existing cluster, upgrade the cluster's Kubernetes version, create namespace landing zones, and choose the CloudBolt groups that may order namespaces on the cluster.",
     "discovery_plugin": {
         "dependencies": {
             "hook": "plugins/OHK-6l86xugc"
@@ -75,7 +93,7 @@
             "sequence": 0
         }
     ],
-    "last_updated": "2026-10-21",
+    "last_updated": "2026-12-09",
     "management_actions": [
         {
             "dependencies": {
@@ -132,6 +150,13 @@
             },
             "enabled": true,
             "label": "Manage GKE Cluster Groups"
+        },
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-laab6zzf"
+            },
+            "enabled": true,
+            "label": "Apply GKE Cluster Baseline"
         },
         {
             "dependencies": {
@@ -205,7 +230,7 @@
                 "hook": "plugins/OHK-y9wx9bga"
             },
             "deploy_seq": -1,
-            "description": "Deletes the GKE cluster, refusing while namespace landing zones remain.",
+            "description": "Deletes the cluster's load balancer Services, the GKE cluster, and the persistent disks it provisioned, refusing while namespace landing zones remain.",
             "enabled": true,
             "execute_in_parallel": false,
             "id": "BDI-x5gcjoff",
