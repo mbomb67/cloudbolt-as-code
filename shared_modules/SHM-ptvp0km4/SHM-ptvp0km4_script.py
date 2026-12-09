@@ -1510,6 +1510,11 @@ def stopped_message(resource, cluster_json=None):
         fallback = f"Cluster '{name}' is stopped. Run {POWER_ACTION_NAME} to start it."
         status = power_schedule_status(resource, cluster_json=cluster_json)
         if not status["stopped_by_schedule"]:
+            # Stopped by hand: a schedule on the cluster still starts it at its next on time.
+            if status["next_start_utc"]:
+                when = _local_text(status["next_start_utc"], status["timezone"])
+                return (f"Cluster '{name}' is stopped. Its power schedule starts it {when}; to use it "
+                        f"sooner, run {POWER_ACTION_NAME}.")
             return fallback
         if status["orphaned"]:
             return (f"Cluster '{name}' was stopped by a power schedule that has since been removed, so "
@@ -1893,7 +1898,7 @@ def baseline_rows(cluster_json, resource=None):
         on = key not in missing
         return row(key, label, "on" if on else "off", detail_on if on else "Not turned on", docs)
 
-    issuer = (props.get("oidcIssuerProfile") or {}).get("issuerURL") or "Turned on"
+    issuer = (props.get("oidcIssuerProfile") or {}).get("issuerURL") or "Tokens for workload identity"
     stored = ""
     if resource is not None:
         stored = str(resource.get_cf_values_as_dict().get(DEFAULT_CLASS_FIELD) or "")
@@ -1901,14 +1906,15 @@ def baseline_rows(cluster_json, resource=None):
     docs_aks = "https://learn.microsoft.com/en-us/azure/aks/"
     return [
         switch("oidc_issuer", "OIDC issuer", issuer, docs_aks + "use-oidc-issuer"),
-        switch("workload_identity", "Workload identity", "Turned on", docs_aks + "workload-identity-overview"),
-        switch("disk_csi", "Azure Disk CSI driver", "Turned on", docs_aks + "csi-storage-drivers"),
-        switch("file_csi", "Azure Files CSI driver", "Turned on", docs_aks + "csi-storage-drivers"),
-        switch("snapshot_controller", "Volume snapshot controller", "Turned on", docs_aks + "csi-storage-drivers"),
+        switch("workload_identity", "Workload identity", "Pods sign in to Microsoft Entra ID without stored secrets",
+               docs_aks + "workload-identity-overview"),
+        switch("disk_csi", "Azure Disk CSI driver", "Volumes on Azure managed disks", docs_aks + "csi-storage-drivers"),
+        switch("file_csi", "Azure Files CSI driver", "Shared volumes on Azure Files", docs_aks + "csi-storage-drivers"),
+        switch("snapshot_controller", "Volume snapshot controller", "Snapshots of disk volumes", docs_aks + "csi-storage-drivers"),
         row("default_storage_class", "Default StorageClass", "on" if stored else "unknown",
             stored or f"Not read yet. Run {BASELINE_ACTION_NAME}.", docs_aks + "concepts-storage"),
-        row("dns", "CoreDNS", "managed", "Managed by AKS", docs_aks + "support-policies"),
-        row("metrics_server", "Metrics Server", "managed", "Managed by AKS",
+        row("dns", "CoreDNS", "managed", "Cluster DNS", docs_aks + "support-policies"),
+        row("metrics_server", "Metrics Server", "managed", "CPU and memory metrics for autoscaling",
             docs_aks + "use-metrics-server-vertical-pod-autoscaler"),
         row("network", "Service routing", "managed",
             "Cilium (no kube-proxy)" if dataplane == "cilium" else "kube-proxy, managed by AKS",

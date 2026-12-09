@@ -1832,6 +1832,17 @@ SCHEDULE_STATES = {
 }
 
 
+def _schedule_state_text(status):
+    """The schedule state line; says so when the live power state no longer matches it."""
+    state = status.get("state") or ""
+    power = status.get("power_state") or ""
+    if state == "on" and power == "Stopped":
+        return "Stopped by hand since the schedule last started it"
+    if state == "off" and power == "Running":
+        return "Started by hand since the schedule last stopped it"
+    return SCHEDULE_STATES.get(state, "Not changed by the schedule yet")
+
+
 def _power_schedule_context(resource, profile):
     aks = _aks()
     if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
@@ -1889,7 +1900,7 @@ def _power_schedule_context(resource, profile):
         "edit_url": edit_url,
         "power": power,
         "power_hint": power_hint,
-        "state_text": SCHEDULE_STATES.get(status.get("state") or "", "Not changed by the schedule yet"),
+        "state_text": _schedule_state_text(status),
         "last_applied": _schedule_time(status.get("last_applied"), tz_name, with_date=True),
         "next": upcoming,
         "returns": [
