@@ -23,9 +23,16 @@
     --eks-bad: var(--bs-danger, #dc3545);
   }
   .eksx .eks-card { background: var(--eks-card); border: 1px solid var(--eks-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
-  .eksx .eks-cards { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
-  .eksx .eks-cards > .eks-card { flex: 0 1 auto; max-width: 100%; margin-bottom: 0; }
-  .eksx .eks-card-narrow { max-width: 760px; }
+  .eksx .eks-ps { margin-bottom: 16px; }
+  .eksx .eks-ps-block { display: inline-flex; flex-direction: column; gap: 16px; max-width: 100%; min-width: min(100%, 560px); vertical-align: top; }
+  .eksx .eks-ps-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+  .eksx .eks-ps-block .eks-card { margin-bottom: 0; }
+  /* The block is as wide as its top row wants (or the space there is). Side by
+     side the cards keep their natural widths; when they do not fit they wrap,
+     and grow so each fills its line, the same width as the help card. */
+  .eksx .eks-ps-top > .eks-card { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+  .eksx .eks-ps-top .eks-body { min-width: 0; overflow-x: auto; }
+  .eksx .eks-ps-help { width: 0; min-width: 100%; }
   .eksx .eks-body { padding: 20px 24px; }
   .eksx .eks-status { display: flex; flex-direction: column; gap: 16px; }
   .eksx .eks-status .v { display: flex; align-items: flex-start; gap: 8px; }
