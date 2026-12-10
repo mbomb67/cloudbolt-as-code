@@ -1,0 +1,16 @@
+{
+    "action_input_default_values": [],
+    "allow_parallel_jobs": false,
+    "create_date": "2026-12-09 00:00:00.000000",
+    "dependencies": {
+        "hook": "plugins/OHK-k5dwomc6"
+    },
+    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule.",
+    "enabled": true,
+    "id": "RJB-e2hzhbyx",
+    "last_run": null,
+    "last_updated": null,
+    "name": "Scale GKE Node Pools on Power Schedule",
+    "schedule": "0,15,30,45 * * * *",
+    "type": "orchestration_hook"
+}

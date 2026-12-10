@@ -1,0 +1,17 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-4yw92b8x"
+        ]
+    },
+    "description": "Applies and reports the GKE cluster baseline, and finds and deletes the load balancers and persistent disks a cluster provisioned, for the Google Kubernetes Engine blueprint.",
+    "id": "SHM-h95djet7",
+    "label": "GKE Cluster Baseline",
+    "max_retries": 0,
+    "module_name": "gke_baseline",
+    "name": "gke_baseline",
+    "resource_technologies": [],
+    "script_filename": "SHM-h95djet7_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

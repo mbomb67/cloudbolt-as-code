@@ -336,12 +336,13 @@
     "id": "BP-g8g8aecx",
     "type": "blueprints",
     "name": "Google Kubernetes Engine",
-    "description": "Creates, deletes, and discovers Google Kubernetes Engine Standard clusters with Dataplane V2 and Workload Identity Federation, with day-2 actions to add, list, scale, upgrade, and delete node pools, upgrade the cluster's Kubernetes version, create namespace landing zones, and choose the CloudBolt groups that may order namespaces on the cluster.",
+    "description": "Creates, deletes, and discovers Google Kubernetes Engine Standard clusters with Dataplane V2, Workload Identity Federation, and a baseline of add-ons and settings, with day-2 actions to add, list, scale, upgrade, and delete node pools, apply the baseline to an existing cluster, upgrade the cluster's Kubernetes version, create namespace landing zones, and choose the CloudBolt groups that may order namespaces on the cluster.",
     "path": "blueprints/BP-g8g8aecx",
     "readme": "blueprints/BP-g8g8aecx/README.md",
     "uses": [
       "orchestration_actions/HPA-qb0w86mi",
       "plugins/OHK-6l86xugc",
+      "plugins/OHK-7u62sky9",
       "plugins/OHK-8mtfn5x1",
       "plugins/OHK-shr5y3i6",
       "plugins/OHK-vdr6oo2z",
@@ -353,6 +354,7 @@
       "resource_actions/RSA-gqwszlzf",
       "resource_actions/RSA-hg13ra5x",
       "resource_actions/RSA-kfd31bur",
+      "resource_actions/RSA-laab6zzf",
       "resource_actions/RSA-vz9sbjto",
       "resource_actions/RSA-wlihlt2z",
       "resource_actions/RSA-yrnl5j6j"
@@ -790,7 +792,7 @@
     "id": "XUI-8egdz3e9",
     "type": "extensions",
     "name": "Google GKE Cluster",
-    "description": "Adds Cluster, Node pools, Workloads, and Groups tabs to Google Kubernetes Engine cluster resources with the console's basics, networking and security, upgrades, features, node pool scaling, upgrade, and deletion, per-node and per-namespace workload figures, and the CloudBolt groups that may order namespaces on the cluster, and Connect and Workloads tabs to GKE namespace landing zones with kubectl access details and a live inventory.",
+    "description": "Adds Cluster, Node pools, Workloads, Groups, and Power Schedule tabs to Google Kubernetes Engine cluster resources with the console's basics, networking and security, upgrades, features, a cluster baseline check, node pool scaling, upgrade, and deletion, per-node and per-namespace workload figures, the CloudBolt groups that may order namespaces on the cluster, and a weekly power schedule that scales the node pools to zero, and Connect and Workloads tabs to GKE namespace landing zones with kubectl access details and a live inventory.",
     "path": "extensions/XUI-8egdz3e9",
     "readme": "extensions/XUI-8egdz3e9/README.md",
     "uses": [],
@@ -2029,17 +2031,18 @@
     "id": "PKG-xev1ob4t",
     "type": "packages",
     "name": "Google GKE",
-    "description": "Provisions Google Kubernetes Engine clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, and the StormForge tabs for clusters running the StormForge agent.",
+    "description": "Provisions Google Kubernetes Engine clusters and namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, the StormForge tabs for clusters running the StormForge agent, and the recurring job that applies cluster power schedules.",
     "path": "packages/PKG-xev1ob4t",
     "readme": "packages/PKG-xev1ob4t/README.md",
     "uses": [],
     "used_by": [],
-    "version": "1.1.0",
+    "version": "1.2.0",
     "contents": [
       "blueprints/BP-g8g8aecx",
       "blueprints/BP-c9ca1i3z",
       "extensions/XUI-8egdz3e9",
-      "extensions/XUI-wyauaxbl"
+      "extensions/XUI-wyauaxbl",
+      "recurring_jobs/RJB-e2hzhbyx"
     ]
   },
   {
@@ -2972,6 +2975,21 @@
     ],
     "used_by": [
       "blueprints/BP-zq0csldu"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-7u62sky9",
+    "type": "plugins",
+    "name": "Apply GKE Cluster Baseline (Build)",
+    "description": "Verifies the GKE cluster baseline on a new cluster and closes any gaps, warning instead of failing the order.",
+    "path": "plugins/OHK-7u62sky9",
+    "readme": "plugins/OHK-7u62sky9/README.md",
+    "uses": [
+      "shared_modules/SHM-h95djet7"
+    ],
+    "used_by": [
+      "blueprints/BP-g8g8aecx"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -4205,6 +4223,22 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-k5dwomc6",
+    "type": "plugins",
+    "name": "Scale GKE Node Pools on Power Schedule",
+    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "path": "plugins/OHK-k5dwomc6",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-afng2znd"
+    ],
+    "used_by": [
+      "recurring_jobs/RJB-e2hzhbyx"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-kb4pv2yq",
     "type": "plugins",
     "name": "Create AKS Namespace",
@@ -5067,7 +5101,8 @@
     "path": "plugins/OHK-shr5y3i6",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-4yw92b8x"
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "blueprints/BP-g8g8aecx"
@@ -5216,6 +5251,21 @@
     ],
     "used_by": [
       "blueprints/BP-dogqi827"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-u2n5xgmq",
+    "type": "plugins",
+    "name": "Apply GKE Cluster Baseline",
+    "description": "Verifies the GKE cluster baseline on an existing cluster and closes any gaps, optionally moving node pools to the GKE metadata server.",
+    "path": "plugins/OHK-u2n5xgmq",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-h95djet7"
+    ],
+    "used_by": [
+      "resource_actions/RSA-laab6zzf"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -5706,11 +5756,12 @@
     "id": "OHK-y9wx9bga",
     "type": "plugins",
     "name": "GKE Cluster Teardown",
-    "description": "Deletes the GKE cluster with its CloudBolt container orchestrator, environment, and node pool sub-resources, refusing while namespace landing zones remain.",
+    "description": "Deletes the GKE cluster with its load balancer Services, the persistent disks it provisioned, its CloudBolt container orchestrator, environment, and node pool sub-resources, refusing while namespace landing zones remain.",
     "path": "plugins/OHK-y9wx9bga",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-4yw92b8x"
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-h95djet7"
     ],
     "used_by": [
       "blueprints/BP-g8g8aecx"
@@ -5932,6 +5983,23 @@
     "used_by": [],
     "enabled": false,
     "schedule": "*/5 * * * *"
+  },
+  {
+    "id": "RJB-e2hzhbyx",
+    "type": "recurring_jobs",
+    "name": "Scale GKE Node Pools on Power Schedule",
+    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule.",
+    "path": "recurring_jobs/RJB-e2hzhbyx",
+    "readme": "recurring_jobs/RJB-e2hzhbyx/README.md",
+    "uses": [
+      "plugins/OHK-k5dwomc6"
+    ],
+    "used_by": [],
+    "enabled": true,
+    "schedule": "0,15,30,45 * * * *",
+    "packages": [
+      "packages/PKG-xev1ob4t"
+    ]
   },
   {
     "id": "RJB-fjj1ufiu",
@@ -6824,6 +6892,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-laab6zzf",
+    "type": "resource_actions",
+    "name": "Apply GKE Cluster Baseline",
+    "description": "Verifies the GKE cluster baseline on an existing cluster and closes any gaps, optionally moving node pools to the GKE metadata server.",
+    "path": "resource_actions/RSA-laab6zzf",
+    "readme": "resource_actions/RSA-laab6zzf/README.md",
+    "uses": [
+      "plugins/OHK-u2n5xgmq"
+    ],
+    "used_by": [
+      "blueprints/BP-g8g8aecx"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-mgh3dn9p",
     "type": "resource_actions",
     "name": "Apply Policy",
@@ -7450,6 +7533,8 @@
       "plugins/OHK-y9wx9bga",
       "plugins/OHK-32pzj98f",
       "plugins/OHK-egyf9q28",
+      "shared_modules/SHM-h95djet7",
+      "shared_modules/SHM-afng2znd",
       "plugins/OHK-kxxla7cn",
       "plugins/OHK-8mtfn5x1",
       "plugins/OHK-niw4hc9m",
@@ -7458,6 +7543,7 @@
       "plugins/OHK-l3j30r89",
       "plugins/OHK-xg47m1x2",
       "plugins/OHK-m0s3j1ax",
+      "plugins/OHK-k5dwomc6",
       "plugins/OHK-nq6rrjxm",
       "plugins/OHK-fdl64nk7",
       "plugins/OHK-jm8j1513",
@@ -7560,6 +7646,20 @@
       "plugins/OHK-y9d1uwhw",
       "plugins/OHK-2b9qu490",
       "plugins/OHK-lvy5tj0y"
+    ]
+  },
+  {
+    "id": "SHM-afng2znd",
+    "type": "shared_modules",
+    "name": "gke_power_schedule",
+    "description": "Makes a GKE cluster follow CloudBolt's power schedule by resizing its node pools to zero at the off times and restoring their sizes and autoscaling at the on times.",
+    "path": "shared_modules/SHM-afng2znd",
+    "readme": "shared_modules/SHM-afng2znd/README.md",
+    "uses": [
+      "shared_modules/SHM-4yw92b8x"
+    ],
+    "used_by": [
+      "plugins/OHK-k5dwomc6"
     ]
   },
   {
@@ -7666,6 +7766,22 @@
       "plugins/OHK-bkoau0j8",
       "plugins/OHK-9oqn6pur",
       "plugins/OHK-z9qrccyu"
+    ]
+  },
+  {
+    "id": "SHM-h95djet7",
+    "type": "shared_modules",
+    "name": "gke_baseline",
+    "description": "Applies and reports the GKE cluster baseline, and finds and deletes the load balancers and persistent disks a cluster provisioned, for the Google Kubernetes Engine blueprint.",
+    "path": "shared_modules/SHM-h95djet7",
+    "readme": "shared_modules/SHM-h95djet7/README.md",
+    "uses": [
+      "shared_modules/SHM-4yw92b8x"
+    ],
+    "used_by": [
+      "plugins/OHK-u2n5xgmq",
+      "plugins/OHK-7u62sky9",
+      "plugins/OHK-y9wx9bga"
     ]
   },
   {
@@ -8021,7 +8137,8 @@
     "uses": [],
     "used_by": [
       "plugins/OHK-x13tmam0",
-      "plugins/OHK-u4k6dg46"
+      "plugins/OHK-u4k6dg46",
+      "plugins/OHK-shr5y3i6"
     ]
   },
   {

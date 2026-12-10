@@ -40,6 +40,7 @@ from shared_modules.gcp_gke import (
     pool_identifier,
     pool_values,
     project_for_environment,
+    schedule_holds,
 )
 from utilities.logger import ThreadLogger
 
@@ -139,7 +140,9 @@ def pool_dict(pool, cluster, cluster_resource, resource_type, total_nodes):
     may set; no owner, so the one Add GKE Node Pool records is kept.
     https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools#NodePool
     """
-    values = {key: value for key, value in pool_values(pool, cluster, total_nodes).items() if value is not None}
+    held = schedule_holds(cluster_resource).get(pool.get("name"))
+    values = {key: value for key, value in pool_values(pool, cluster, total_nodes, held).items()
+              if value is not None}
     values.update(name=pool.get("name"), resource_type=resource_type, parent_resource=cluster_resource,
                   group=cluster_resource.group)
     return values

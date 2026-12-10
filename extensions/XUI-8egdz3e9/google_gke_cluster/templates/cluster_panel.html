@@ -285,6 +285,55 @@
   </div>
 </div>
 
+{# ── Cluster baseline: what the baseline sets up, and what GKE manages ── #}
+{% if baseline %}
+<div class="gke-flat">
+  <div class="gke-card-h">
+    <span class="gke-card-t">{% trans "Cluster baseline" %}</span>
+    {% if baseline_apply_url %}
+    <div class="gke-card-tools">
+      <a class="btn btn-sm btn-primary open-dialog" href="{{ baseline_apply_url }}"><i class="bi bi-check2-circle" aria-hidden="true"></i> {% trans "Apply cluster baseline" %}</a>
+    </div>
+    {% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="gke-table">
+      <thead>
+        <tr>
+          <th>{% trans "Setting" %}</th>
+          <th>{% trans "Status" %}</th>
+          <th>{% trans "Details" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in baseline %}
+        <tr>
+          <td>{{ b.name }}</td>
+          <td>
+            {% if b.state == "ok" %}
+              <span class="gke-pill gke-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "In effect" %}</span>
+            {% elif b.state == "managed" %}
+              <span class="gke-pill"><i class="bi bi-cloud-check" aria-hidden="true"></i> {% trans "Managed by GKE" %}</span>
+            {% elif b.state == "attention" %}
+              <span class="gke-pill gke-pill-warn"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {% trans "Needs attention" %}</span>
+            {% else %}
+              <span class="gke-pill"><i class="bi bi-question-circle" aria-hidden="true"></i> {% trans "Unknown" %}</span>
+            {% endif %}
+          </td>
+          <td class="gke-muted">{{ b.detail|default:"" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if baseline_hint %}
+  <div class="gke-note">
+    <div><i class="bi bi-info-circle" aria-hidden="true"></i> {% blocktrans with action=baseline_action %}Some settings need attention. An administrator can set them with the "{{ action }}" action.{% endblocktrans %}</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 {# ── Features ── #}
 <div class="gke-flat">
   <div class="gke-card-h">

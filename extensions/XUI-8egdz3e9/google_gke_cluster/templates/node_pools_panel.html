@@ -36,11 +36,13 @@
         <tr data-gke-row>
           <td class="gke-nowrap">
             {% if r.console_url %}<a href="{{ r.console_url }}" target="_blank" rel="noopener" title="{% trans 'Open in Google Cloud console' %}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}
+            {% if r.scheduled_off %}<span class="gke-tag gke-tag-info"{% if r.held_text %} title="{% blocktrans with size=r.held_text %}The power schedule returns this pool to {{ size }}{% endblocktrans %}"{% endif %}>{% trans "Scheduled off" %}</span>{% endif %}
             {% if not r.tracked %}<span class="gke-tag gke-tag-warn" title="{% trans 'No GKE Node Pool sub-resource yet; use Refresh' %}">{% trans "not synced" %}</span>{% endif %}
           </td>
           <td>
             {% include "google_gke_cluster/templates/_pill.html" with p=r.status %}
             {% if r.status_message %}<div class="gke-hint">{{ r.status_message }}</div>{% endif %}
+            {% if r.scheduled_off and r.held_text %}<div class="gke-hint">{% blocktrans with size=r.held_text %}Scheduled off, returns to {{ size }}{% endblocktrans %}</div>{% endif %}
           </td>
           <td class="gke-nowrap">
             {% if r.nodes is None %}
