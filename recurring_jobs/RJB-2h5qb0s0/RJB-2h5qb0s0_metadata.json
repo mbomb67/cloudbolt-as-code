@@ -5,7 +5,7 @@
     "dependencies": {
         "hook": "plugins/OHK-yxx17o6h"
     },
-    "description": "Stops AKS clusters and starts them again at the on and off times of each cluster's power schedule.",
+    "description": "Stops AKS clusters, or only their node pools that follow the schedule, and starts them again at the on and off times of each cluster's power schedule.",
     "enabled": true,
     "id": "RJB-2h5qb0s0",
     "last_run": null,

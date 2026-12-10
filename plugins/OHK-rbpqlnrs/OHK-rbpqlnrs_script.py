@@ -4,7 +4,10 @@ Recurring job: make AWS EKS clusters follow CloudBolt's power schedule.
 Runs every 15 minutes. For each ACTIVE EKS cluster resource that has a power
 schedule it calls eks_nodegroups.apply_power_schedule (SHM-uj1izdsm), which
 scales every managed node group to zero at a scheduled off and restores the
-saved sizes at the next scheduled on, once per transition. The stock Auto-power
+saved sizes at the next scheduled on, once per transition. A node group whose
+power schedule policy is always on (set with Set AWS EKS Nodegroup Power Schedule
+Policy) is never scaled down, and one that is always on but still held at zero
+from before the policy changed is restored on the next run. The stock Auto-power
 control resources job only powers servers, so it never touches these clusters.
 """
 
@@ -76,14 +79,17 @@ def run(job=None, logger=None, **kwargs):
     waiting = []
     for result in results:
         name = result["cluster"]
-        set_progress(
-            f"Cluster {name}: scheduled {result['action']} ({result['boundary']}), "
-            f"{len(result['changed'])} node group(s) changed"
+        what = (
+            "always-on node groups restored"
+            if result["action"] == "restore"
+            else f"scheduled {result['action']} ({result['boundary']})"
         )
+        set_progress(f"Cluster {name}: {what}, {len(result['changed'])} node group(s) changed")
         failures.extend(result["errors"])
         waiting.extend(f"{name}/{ng}" for ng in result["waiting"])
         if not result["errors"] and not result["waiting"]:
-            acted.append(f"{name} {result['action']} ({len(result['changed'])} changed)")
+            note = f", kept on: {', '.join(result['kept_on'])}" if result["kept_on"] else ""
+            acted.append(f"{name} {result['action']} ({len(result['changed'])} changed{note})")
 
     summary = "Power schedule applied to: " + ("; ".join(acted) or "no clusters") + "."
     if waiting:

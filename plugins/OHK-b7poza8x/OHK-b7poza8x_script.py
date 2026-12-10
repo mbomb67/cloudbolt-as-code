@@ -11,6 +11,11 @@ pool as an AKS Node Pool sub-resource of the cluster.
 User pools host application pods and may have no nodes. System pools host
 critical system pods such as CoreDNS, need at least one node, and cannot use
 B-series sizes.
+
+Power Schedule Policy chooses whether the cluster's power schedule stops the
+pool in off hours (follow, the default) or leaves it running (always on). A
+User pool that is always on makes the schedule stop only the User pools that
+follow instead of the whole cluster.
   https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/create-or-update
   https://learn.microsoft.com/en-us/azure/aks/create-node-pools
   https://learn.microsoft.com/en-us/azure/aks/use-system-pools
@@ -22,6 +27,7 @@ resource and is never shown to the user (docs/agents/rbac-and-security.md).
 
 from common.methods import set_progress
 from infrastructure.models import Environment
+from shared_modules import cluster_power_schedule as schedule_policy
 from shared_modules.azure_aks import (
     AKSError,
     NODE_POOL_NAME_RE,
@@ -123,6 +129,14 @@ def generate_options_for_aks_new_pool_zones(field=None, **kwargs):
     return {"options": ZONES, "initial_value": "", "sort": False}
 
 
+def generate_options_for_aks_new_pool_policy(field=None, **kwargs):
+    return {
+        "options": schedule_policy.POOL_POLICY_OPTIONS,
+        "initial_value": schedule_policy.POLICY_FOLLOW,
+        "sort": False,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Add the pool
 # ---------------------------------------------------------------------------
@@ -158,6 +172,7 @@ def run(job, resource, **kwargs):
     count = _int("{{ aks_new_pool_count }}")
     max_count = _int("{{ aks_new_pool_max_count }}", 0)
     zones_text = _text("{{ aks_new_pool_zones }}")
+    policy = schedule_policy.normalize_pool_policy(_text("{{ aks_new_pool_policy }}"))
 
     # ---- Validate ----------------------------------------------------------
     if not NODE_POOL_NAME_RE.match(name):
@@ -217,5 +232,14 @@ def run(job, resource, **kwargs):
         logger.exception("AKS node pool create failed")
         return "FAILURE", "", f"AKS refused or failed to create node pool '{name}': {exc}"
 
-    upsert_pool_sub_resource(resource, pool)
-    return "SUCCESS", f"Added node pool {pool_label(pool)} to '{cluster.name}'.", ""
+    sub, _ = upsert_pool_sub_resource(resource, pool)
+    note = ""
+    try:
+        schedule_policy.set_pool_policy(sub, policy)
+        if policy == schedule_policy.POLICY_ALWAYS_ON:
+            note = (" Power schedule policy: always on"
+                    + ("; System pools always stay up, but only an always-on User pool makes the schedule "
+                       "stop just the other User pools." if mode == "System" else "."))
+    except Exception as exc:  # noqa: BLE001 - the pool exists; the policy can be set with its own action
+        note = f" The power schedule policy could not be saved ({exc}); set it with Set AKS Node Pool Power Schedule Policy."
+    return "SUCCESS", f"Added node pool {pool_label(pool)} to '{cluster.name}'." + note, ""

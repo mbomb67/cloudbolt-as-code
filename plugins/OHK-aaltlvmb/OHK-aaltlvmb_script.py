@@ -9,7 +9,9 @@ gcp_gke.node_pool_body). It joins on the control plane's version, since no
 version is given. When Autoscale Maximum is greater than Nodes per Zone, the
 cluster autoscaler is enabled with Nodes per Zone as its minimum. Spot VMs
 cost less and may be reclaimed at any time. The job waits for GKE to finish
-and records the pool as a GKE Node Pool sub-resource of the cluster.
+and records the pool as a GKE Node Pool sub-resource of the cluster, with the
+chosen power schedule policy: Follow cluster schedule (the default) or Always
+on, which the power schedule never scales down (cluster_power_schedule).
   https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/create
   https://cloud.google.com/kubernetes-engine/docs/how-to/node-pools
   https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler
@@ -21,6 +23,13 @@ resource and is never shown to the user (docs/agents/rbac-and-security.md).
 
 from common.methods import set_progress
 from infrastructure.models import Environment
+from shared_modules.cluster_power_schedule import (
+    POLICY_FOLLOW,
+    POOL_POLICY_OPTIONS,
+    normalize_pool_policy,
+    pool_policy_label,
+    set_pool_policy,
+)
 from shared_modules.gcp_gke import (
     GKEError,
     NODE_POOL_NAME_RE,
@@ -76,6 +85,10 @@ def generate_options_for_gke_new_pool_machine_type(field=None, **kwargs):
     return {"options": [(t, t) for t in types], "initial_value": initial}
 
 
+def generate_options_for_gke_new_pool_policy(field=None, **kwargs):
+    return {"options": POOL_POLICY_OPTIONS, "initial_value": POLICY_FOLLOW, "sort": False}
+
+
 # ---------------------------------------------------------------------------
 # Add the pool
 # ---------------------------------------------------------------------------
@@ -86,6 +99,7 @@ def run(job, resource, **kwargs):
     count = int_input("{{ gke_new_pool_node_count }}", None)
     max_count = int_input("{{ gke_new_pool_max_count }}", 0)
     spot = truthy("{{ gke_new_pool_spot }}")
+    policy = normalize_pool_policy(text_input("{{ gke_new_pool_policy }}"))
 
     # ---- Validate ----------------------------------------------------------
     if not NODE_POOL_NAME_RE.match(name):
@@ -127,5 +141,7 @@ def run(job, resource, **kwargs):
                     "refresh CloudBolt.")
         return "FAILURE", "", f"GKE refused or failed to create node pool '{name}': {exc}"
 
-    upsert_pool_sub_resource(resource, pool, cluster_json, cluster.pool_sizes([pool]).get(pool.get("name")))
-    return "SUCCESS", f"Added node pool {pool_label(pool, cluster_json)} to '{cluster.name}'.", ""
+    sub, _ = upsert_pool_sub_resource(resource, pool, cluster_json, cluster.pool_sizes([pool]).get(pool.get("name")))
+    set_pool_policy(sub, policy)
+    return ("SUCCESS", f"Added node pool {pool_label(pool, cluster_json)} to '{cluster.name}'; its power schedule "
+            f"policy is '{pool_policy_label(policy)}'.", "")

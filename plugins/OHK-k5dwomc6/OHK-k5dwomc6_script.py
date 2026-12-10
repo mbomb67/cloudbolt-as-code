@@ -4,7 +4,9 @@ Recurring job: make GKE clusters follow CloudBolt's power schedule.
 Runs every 15 minutes. For each ACTIVE GKE cluster resource that has a power
 schedule it calls gke_power_schedule.apply_power_schedule (SHM-afng2znd), which
 resizes every node pool to zero nodes at a scheduled off and restores the
-saved sizes at the next scheduled on, once per transition. The stock Auto-power
+saved sizes at the next scheduled on, once per transition. A node pool whose power
+schedule policy is always on is never scaled down, and one the schedule still
+holds at zero is restored on the next run. The stock Auto-power
 control resources job only powers servers, so it never touches these clusters.
 """
 
@@ -77,10 +79,14 @@ def run(job=None, logger=None, **kwargs):
     waiting = []
     for result in results:
         name = result["cluster"]
-        set_progress(
-            f"Cluster {name}: scheduled {result['action']} ({result['boundary']}), "
-            f"{len(result['changed'])} node pool(s) changed"
+        what = (
+            "always-on node pools restored"
+            if result["action"] == "restore"
+            else f"scheduled {result['action']} ({result['boundary']})"
         )
+        set_progress(f"Cluster {name}: {what}, {len(result['changed'])} node pool(s) changed")
+        if result["kept_on"]:
+            set_progress(f"Cluster {name}: always on, not scaled down: {', '.join(result['kept_on'])}")
         failures.extend(result["errors"])
         waiting.extend(f"{name}/{pool}" for pool in result["waiting"])
         if not result["errors"] and not result["waiting"]:

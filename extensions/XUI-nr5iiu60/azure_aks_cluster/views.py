@@ -149,6 +149,7 @@ ACTION_ADD_POOL = "Add AKS Node Pool"
 ACTION_DELETE_POOL = "Delete AKS Node Pool"
 ACTION_LIST_POOLS = "List AKS Node Pools"
 ACTION_SCALE_POOL = "Scale AKS Node Pool"
+ACTION_POOL_POLICY = "Set AKS Node Pool Power Schedule Policy"
 ACTION_UPGRADE_POOL = "Upgrade AKS Node Pool"
 ACTION_CREATE_NAMESPACE = "Create AKS Namespace"
 ACTION_MANAGE_GROUPS = "Manage AKS Cluster Groups"
@@ -986,7 +987,18 @@ def _node_pools_context(resource, profile):
     # stopped, else the count the node pool sub-resource last recorded (ARM may
     # report 0 nodes while stopped).
     saved_sizes, stored_counts = {}, {}
-    if stopped:
+    # Per-pool power schedule policy and the pools the schedule stopped on their own.
+    policies, stopped_pools = {}, set()
+    try:
+        policies = aks.pool_policies(resource)
+        stopped_pools = set(aks.pools_stopped_by_schedule(resource))
+    except Exception:
+        # A module older than this extension has no policies; the table then shows none.
+        logger.warning("Node pool policies unavailable for resource %s", resource.id, exc_info=True)
+    always_on = getattr(aks, "POLICY_ALWAYS_ON", "always_on")
+    # The policy action only writes CloudBolt data, so it is offered on a stopped cluster too.
+    policy_url = _action_url(profile, resource, ACTION_POOL_POLICY)
+    if stopped or stopped_pools:
         try:
             saved_sizes = aks.power_schedule_status(resource, cluster_json=cluster_data).get("saved_sizes") or {}
         except Exception:
@@ -1039,8 +1051,9 @@ def _node_pools_context(resource, profile):
         autoscale = bool(props.get("enableAutoScaling"))
         mode = props.get("mode") or ""
         only_system = mode == "System" and system_pools <= 1
+        pool_stopped = (props.get("powerState") or {}).get("code") == "Stopped"
         returns_with = None
-        if stopped and not props.get("count"):
+        if (stopped or pool_stopped) and not props.get("count"):
             returns_with = (saved_sizes.get(name) or {}).get("count")
             if returns_with in (None, ""):
                 returns_with = stored_counts.get(name)
@@ -1070,9 +1083,13 @@ def _node_pools_context(resource, profile):
             "spot": props.get("scaleSetPriority") == "Spot",
             "zones": [str(z) for z in props.get("availabilityZones") or []],
             "tracked": name in tracked,
+            "always_on": policies.get(name) == always_on,
+            "stopped_by_schedule": name in stopped_pools and pool_stopped,
+            "policy_url": policy_url,
+            # AKS documents upgrading a stopped pool, not scaling it.
             "scale_url": (
                 reverse("azure_aks_scale_node_pool", args=[resource.id, name])
-                if can_scale and POOL_NAME_RE.match(name) else ""
+                if can_scale and not pool_stopped and POOL_NAME_RE.match(name) else ""
             ),
             "upgrade_url": upgrade_url if (behind or new_image) else "",
             "delete_url": delete_url if not only_system else "",
@@ -1848,6 +1865,9 @@ SCHEDULE_STATES = {
     "off": "Off: the schedule has stopped the cluster",
     "stopping": "Stopping: the schedule is stopping the cluster",
     "starting": "Starting: the schedule is starting the cluster",
+    "pools_off": "Off: the cluster runs and the schedule has stopped some of its node pools",
+    "pools_stopping": "Stopping node pools: the cluster runs and the schedule is stopping some of its node pools",
+    "pools_starting": "Starting node pools: the schedule is starting the node pools it stopped",
 }
 
 
@@ -1990,11 +2010,35 @@ def _power_schedule_context(resource, profile):
     else:
         now_icon, now_tone = power["icon"], ""
 
+    plan = status.get("off_plan") or {}
+    pools_off = list(status.get("stopped_pools") or [])
+    pools_mode = plan.get("mode") == "pools" and not plan.get("no_effect")
     upcoming, next_time = "", _schedule_time(status.get("next_time_utc"), tz_name)
     if next_time and status.get("next_action") == "off":
-        upcoming = "Stops the cluster {}".format(next_time)
+        if pools_mode:
+            upcoming = "Stops node pools {}; the cluster keeps running".format(next_time)
+        else:
+            upcoming = "Stops the cluster {}".format(next_time)
     elif next_time and status.get("next_action") == "on":
-        upcoming = "Starts the cluster {}".format(next_time)
+        upcoming = "Starts node pools {}".format(next_time) if pools_off and not stopped else "Starts the cluster {}".format(next_time)
+
+    # What the next off will do, and a notice when the schedule can have no effect.
+    off_text = ""
+    if plan and not plan.get("no_effect"):
+        if plan.get("mode") == "pools":
+            off_text = "The next off keeps the cluster running and stops the User node pools {}. Always on: {}.".format(
+                ", ".join(plan.get("stop") or []), ", ".join(plan.get("keep_user") or []))
+            if plan.get("system"):
+                off_text += " System pools ({}) always stay up.".format(", ".join(plan["system"]))
+        else:
+            off_text = "Every node pool follows the schedule, so the next off stops the whole cluster."
+    no_effect = (plan.get("no_effect") or "") if has_schedule else ""
+    if has_schedule and not no_effect:
+        try:
+            if not resource.power_off_scheduled_times.exists():
+                no_effect = "The schedule has no off times, so it never stops anything."
+        except Exception:
+            logger.warning("Off times unavailable for resource %s", resource.id, exc_info=True)
 
     saved = status.get("saved_sizes") or {}
     return {
@@ -2009,6 +2053,13 @@ def _power_schedule_context(resource, profile):
         "power_hint": power_hint,
         "last_applied": _schedule_time(status.get("last_applied"), tz_name, with_date=True),
         "next": upcoming,
+        "off_text": off_text if has_schedule else "",
+        "no_effect": no_effect,
+        "pools_off": [
+            "{} ({})".format(name, (saved.get(name) or {}).get("count"))
+            if (saved.get(name) or {}).get("count") not in (None, "") else name
+            for name in pools_off
+        ] if not stopped else [],
         "hours": _schedule_hours(resource) if has_schedule else None,
         # The node pools that come back at the next start, with their counts.
         "returns": [

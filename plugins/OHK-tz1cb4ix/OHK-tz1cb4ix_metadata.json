@@ -1,0 +1,62 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "The node pool whose power schedule policy to set, with its mode and current policy.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-n0godmar",
+            "label": "Node Pool",
+            "name": "aks_policy_pool",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Follow cluster schedule lets the power schedule stop the pool in off hours; Always on keeps a User pool running while the schedule stops the other User pools instead of the whole cluster.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-txnew4h4",
+            "label": "Power Schedule Policy",
+            "name": "aks_policy_value",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "aks_policy_pool",
+        "aks_policy_value"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-ptvp0km4",
+            "shared_modules/SHM-uvuwh2u4"
+        ]
+    },
+    "description": "Sets whether an AKS node pool follows the cluster's power schedule or stays on, so a schedule that keeps a User pool up stops only the other User pools.",
+    "id": "OHK-tz1cb4ix",
+    "last_updated": "2026-12-10",
+    "max_retries": 0,
+    "name": "Set AKS Node Pool Power Schedule Policy",
+    "resource_technologies": [],
+    "script_filename": "OHK-tz1cb4ix_script.py",
+    "shared": true,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

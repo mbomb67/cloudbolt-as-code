@@ -5,7 +5,7 @@
     "dependencies": {
         "hook": "plugins/OHK-rbpqlnrs"
     },
-    "description": "Scales AWS EKS node groups to zero and back at the on and off times of each cluster's power schedule.",
+    "description": "Scales AWS EKS node groups to zero and back at the on and off times of each cluster's power schedule, leaving always-on node groups running.",
     "enabled": true,
     "id": "RJB-fjj1ufiu",
     "last_run": null,

@@ -19,6 +19,16 @@
 </div>
 {% endif %}
 
+{% if no_effect %}
+<div class="aks-banner aks-banner-info">
+  <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+  <div class="aks-banner-body">
+    <div class="aks-banner-t">{% trans "This schedule can have no effect" %}</div>
+    <div class="aks-banner-s">{{ no_effect }}</div>
+  </div>
+</div>
+{% endif %}
+
 <div class="aks-ps">
 <div class="aks-ps-block">
 <div class="aks-ps-top">
@@ -57,10 +67,12 @@
         {% if power_hint %}<div class="aks-hint">{{ power_hint }}</div>{% endif %}
         {% if last_applied %}<div class="aks-hint">{% trans "Last change applied" %} {{ last_applied }}</div>{% endif %}
         {% if returns %}<div class="aks-hint">{% trans "Node pools that return at start (nodes)" %}: {{ returns|join:", " }}</div>{% endif %}
+        {% if pools_off %}<div class="aks-hint">{% trans "Node pools stopped by the schedule (nodes)" %}: {{ pools_off|join:", " }}</div>{% endif %}
       </div>
       <div>
         <div class="k">{% trans "Next change" %}</div>
         <div class="v">{% if next %}<span>{{ next }}</span>{% else %}<span class="aks-muted">&mdash;</span>{% endif %}</div>
+        {% if off_text %}<div class="aks-hint">{{ off_text }}</div>{% endif %}
       </div>
       {% if hours %}
       <div class="aks-status-pair">
@@ -75,7 +87,8 @@
 <div class="aks-card aks-ps-help">
   <div class="aks-card-h"><span class="aks-card-t">{% trans "What the schedule does" %}</span></div>
   <ul class="aks-steps">
-    <li>{% trans "At an off time the whole cluster is stopped, the control plane and every node pool. Pods stop and the nodes stop billing." %}</li>
+    <li>{% trans "When every node pool follows the schedule, an off time stops the whole cluster, the control plane and every node pool. Pods stop and the nodes stop billing." %}</li>
+    <li>{% trans "When a User node pool is set to Always on, an off time keeps the cluster running and stops only the User pools that follow the schedule. System pools always stay up. Set the policy with Schedule on the Node pools tab." %}</li>
     <li>{% trans "At an on time the cluster is started and the node pools return with the sizes they had. Standalone pods do not come back." %}</li>
     <li>{% trans "While the cluster is stopped the Kubernetes API is unavailable, so the tabs that read it and the day-2 actions do not work." %}</li>
     <li>{% trans "A manual start lasts until the next scheduled off." %}</li>

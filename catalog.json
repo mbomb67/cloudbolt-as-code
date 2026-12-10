@@ -59,7 +59,8 @@
       "resource_actions/RSA-rvo0g9lq",
       "resource_actions/RSA-v9717mtc",
       "resource_actions/RSA-wsre115s",
-      "resource_actions/RSA-wxd1o7s8"
+      "resource_actions/RSA-wxd1o7s8",
+      "resource_actions/RSA-zt8khwrw"
     ],
     "used_by": [],
     "packages": [
@@ -355,6 +356,7 @@
       "resource_actions/RSA-hg13ra5x",
       "resource_actions/RSA-kfd31bur",
       "resource_actions/RSA-laab6zzf",
+      "resource_actions/RSA-nib6yl59",
       "resource_actions/RSA-vz9sbjto",
       "resource_actions/RSA-wlihlt2z",
       "resource_actions/RSA-yrnl5j6j"
@@ -555,6 +557,7 @@
       "resource_actions/RSA-0g4pfrde",
       "resource_actions/RSA-1ccrpg7a",
       "resource_actions/RSA-5c06txyi",
+      "resource_actions/RSA-705mxs03",
       "resource_actions/RSA-76jmctg6",
       "resource_actions/RSA-cndywtma",
       "resource_actions/RSA-d3y9kiq0",
@@ -778,7 +781,7 @@
     "id": "XUI-8a1jocmr",
     "type": "extensions",
     "name": "AWS EKS Cluster",
-    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero, and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
+    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero (leaving always-on node groups running), and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
     "path": "extensions/XUI-8a1jocmr",
     "readme": "extensions/XUI-8a1jocmr/README.md",
     "uses": [],
@@ -881,7 +884,7 @@
     "id": "XUI-nr5iiu60",
     "type": "extensions",
     "name": "Azure AKS Cluster",
-    "description": "Adds Cluster, Node pools, Workloads, Groups, and Power Schedule tabs to Azure Kubernetes Service cluster resources with the portal's essentials and properties, upgrades, integrations, node pool scaling, upgrade, and deletion, per-node and per-namespace workload figures, the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that stops and starts the cluster, the default baseline settings, a notice with a Start cluster button while the cluster is stopped, and Connect and Workloads tabs to AKS namespace landing zones with kubectl access details and a live inventory.",
+    "description": "Adds Cluster, Node pools, Workloads, Groups, and Power Schedule tabs to Azure Kubernetes Service cluster resources with the portal's essentials and properties, upgrades, integrations, node pool scaling, power schedule policy, upgrade, and deletion, per-node and per-namespace workload figures, the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that stops and starts the cluster or only its node pools that follow it, the default baseline settings, a notice with a Start cluster button while the cluster is stopped, and Connect and Workloads tabs to AKS namespace landing zones with kubectl access details and a live inventory.",
     "path": "extensions/XUI-nr5iiu60",
     "readme": "extensions/XUI-nr5iiu60/README.md",
     "uses": [],
@@ -3009,6 +3012,22 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-87i16mu7",
+    "type": "plugins",
+    "name": "Set AWS EKS Nodegroup Power Schedule Policy",
+    "description": "Sets whether the cluster's power schedule scales a managed node group down in off hours, and restores a node group held at zero when it is set to always on.",
+    "path": "plugins/OHK-87i16mu7",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-uj1izdsm",
+      "shared_modules/SHM-uvuwh2u4"
+    ],
+    "used_by": [
+      "resource_actions/RSA-705mxs03"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-8eaxvch3",
     "type": "plugins",
     "name": "Start Notebook Workspace",
@@ -3286,11 +3305,12 @@
     "id": "OHK-aaltlvmb",
     "type": "plugins",
     "name": "Add GKE Node Pool",
-    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled or on Spot VMs, and records it as a GKE Node Pool sub-resource.",
+    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled, on Spot VMs, or exempt from the power schedule, and records it as a GKE Node Pool sub-resource.",
     "path": "plugins/OHK-aaltlvmb",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-4yw92b8x"
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "resource_actions/RSA-hg13ra5x"
@@ -3427,11 +3447,12 @@
     "id": "OHK-b7poza8x",
     "type": "plugins",
     "name": "Add AKS Node Pool",
-    "description": "Adds a User or System node pool on the control plane's Kubernetes version to the AKS cluster, optionally autoscaled and spread across availability zones, and records it as an AKS Node Pool sub-resource.",
+    "description": "Adds a User or System node pool on the control plane's Kubernetes version to the AKS cluster, optionally autoscaled, spread across availability zones and kept on during power schedule off hours, and records it as an AKS Node Pool sub-resource.",
     "path": "plugins/OHK-b7poza8x",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-ptvp0km4"
+      "shared_modules/SHM-ptvp0km4",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "resource_actions/RSA-wxd1o7s8"
@@ -3457,11 +3478,12 @@
     "id": "OHK-bfhdr8vx",
     "type": "plugins",
     "name": "Add AWS EKS Nodegroup",
-    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, and scaling bounds, and records it as a sub-resource.",
+    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, scaling bounds, and power schedule policy, and records it as a sub-resource.",
     "path": "plugins/OHK-bfhdr8vx",
     "readme": null,
     "uses": [
-      "shared_modules/SHM-uj1izdsm"
+      "shared_modules/SHM-uj1izdsm",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
       "resource_actions/RSA-f9ivvn5q"
@@ -4226,7 +4248,7 @@
     "id": "OHK-k5dwomc6",
     "type": "plugins",
     "name": "Scale GKE Node Pools on Power Schedule",
-    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times, leaving always-on pools running.",
     "path": "plugins/OHK-k5dwomc6",
     "readme": null,
     "uses": [
@@ -5024,7 +5046,7 @@
     "id": "OHK-rbpqlnrs",
     "type": "plugins",
     "name": "Scale AWS EKS Node Groups on Power Schedule",
-    "description": "Scales the node groups of every active AWS EKS cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "description": "Scales the node groups of every active AWS EKS cluster to zero at its power schedule's off times and restores their sizes at its on times, except node groups set to always on.",
     "path": "plugins/OHK-rbpqlnrs",
     "readme": null,
     "uses": [
@@ -5251,6 +5273,22 @@
     ],
     "used_by": [
       "blueprints/BP-dogqi827"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-tz1cb4ix",
+    "type": "plugins",
+    "name": "Set AKS Node Pool Power Schedule Policy",
+    "description": "Sets whether an AKS node pool follows the cluster's power schedule or stays on, so a schedule that keeps a User pool up stops only the other User pools.",
+    "path": "plugins/OHK-tz1cb4ix",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-ptvp0km4",
+      "shared_modules/SHM-uvuwh2u4"
+    ],
+    "used_by": [
+      "resource_actions/RSA-zt8khwrw"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -5555,6 +5593,23 @@
     ],
     "used_by": [
       "orchestration_actions/HPA-i8r5x2kc"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-wgv5b57s",
+    "type": "plugins",
+    "name": "Set GKE Node Pool Power Schedule Policy",
+    "description": "Sets whether a GKE cluster's power schedule scales a node pool to zero (follow) or never scales it down (always on), restoring a pool the schedule holds at zero when it becomes always on.",
+    "path": "plugins/OHK-wgv5b57s",
+    "readme": null,
+    "uses": [
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-afng2znd",
+      "shared_modules/SHM-uvuwh2u4"
+    ],
+    "used_by": [
+      "resource_actions/RSA-nib6yl59"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -5871,7 +5926,7 @@
     "id": "OHK-yxx17o6h",
     "type": "plugins",
     "name": "Stop and Start AKS Clusters on Power Schedule",
-    "description": "Stops every active AKS cluster at its power schedule's off times and starts it at its on times.",
+    "description": "Stops every active AKS cluster, or only its node pools that follow the schedule when a User pool is always on, at its power schedule's off times and starts them at its on times.",
     "path": "plugins/OHK-yxx17o6h",
     "readme": "plugins/OHK-yxx17o6h/README.md",
     "uses": [
@@ -5957,7 +6012,7 @@
     "id": "RJB-2h5qb0s0",
     "type": "recurring_jobs",
     "name": "Stop and Start AKS Clusters on Power Schedule",
-    "description": "Stops AKS clusters and starts them again at the on and off times of each cluster's power schedule.",
+    "description": "Stops AKS clusters, or only their node pools that follow the schedule, and starts them again at the on and off times of each cluster's power schedule.",
     "path": "recurring_jobs/RJB-2h5qb0s0",
     "readme": "recurring_jobs/RJB-2h5qb0s0/README.md",
     "uses": [
@@ -5988,7 +6043,7 @@
     "id": "RJB-e2hzhbyx",
     "type": "recurring_jobs",
     "name": "Scale GKE Node Pools on Power Schedule",
-    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule.",
+    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule, except pools set to always on.",
     "path": "recurring_jobs/RJB-e2hzhbyx",
     "readme": "recurring_jobs/RJB-e2hzhbyx/README.md",
     "uses": [
@@ -6005,7 +6060,7 @@
     "id": "RJB-fjj1ufiu",
     "type": "recurring_jobs",
     "name": "Scale AWS EKS Node Groups on Power Schedule",
-    "description": "Scales AWS EKS node groups to zero and back at the on and off times of each cluster's power schedule.",
+    "description": "Scales AWS EKS node groups to zero and back at the on and off times of each cluster's power schedule, leaving always-on node groups running.",
     "path": "recurring_jobs/RJB-fjj1ufiu",
     "readme": "recurring_jobs/RJB-fjj1ufiu/README.md",
     "uses": [
@@ -6287,6 +6342,21 @@
     "used_by": [
       "blueprints/BP-p7zmh96m",
       "blueprints/BP-nibk4erf"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-705mxs03",
+    "type": "resource_actions",
+    "name": "Set AWS EKS Nodegroup Power Schedule Policy",
+    "description": "Sets whether the cluster's power schedule scales a managed node group down in off hours, and restores a node group held at zero when it is set to always on.",
+    "path": "resource_actions/RSA-705mxs03",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-87i16mu7"
+    ],
+    "used_by": [
+      "blueprints/BP-r5apcf7e"
     ],
     "enabled": true
   },
@@ -6578,7 +6648,7 @@
     "id": "RSA-f9ivvn5q",
     "type": "resource_actions",
     "name": "Add AWS EKS Nodegroup",
-    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, and scaling bounds, and records it as a sub-resource.",
+    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, scaling bounds, and power schedule policy, and records it as a sub-resource.",
     "path": "resource_actions/RSA-f9ivvn5q",
     "readme": null,
     "uses": [
@@ -6714,7 +6784,7 @@
     "id": "RSA-hg13ra5x",
     "type": "resource_actions",
     "name": "Add GKE Node Pool",
-    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled or on Spot VMs, and records it as a GKE Node Pool sub-resource.",
+    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled, on Spot VMs, or exempt from the power schedule, and records it as a GKE Node Pool sub-resource.",
     "path": "resource_actions/RSA-hg13ra5x",
     "readme": null,
     "uses": [
@@ -6997,6 +7067,21 @@
     "enabled": true
   },
   {
+    "id": "RSA-nib6yl59",
+    "type": "resource_actions",
+    "name": "Set GKE Node Pool Power Schedule Policy",
+    "description": "Sets whether a GKE cluster's power schedule scales a node pool to zero (follow) or never scales it down (always on), restoring a pool the schedule holds at zero when it becomes always on.",
+    "path": "resource_actions/RSA-nib6yl59",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-wgv5b57s"
+    ],
+    "used_by": [
+      "blueprints/BP-g8g8aecx"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-nvwe7u4b",
     "type": "resource_actions",
     "name": "Extend AKS Namespace Expiration",
@@ -7214,7 +7299,7 @@
     "id": "RSA-wxd1o7s8",
     "type": "resource_actions",
     "name": "Add AKS Node Pool",
-    "description": "Adds a User or System node pool on the control plane's Kubernetes version to the AKS cluster, optionally autoscaled and spread across availability zones, and records it as an AKS Node Pool sub-resource.",
+    "description": "Adds a User or System node pool on the control plane's Kubernetes version to the AKS cluster, optionally autoscaled, spread across availability zones and kept on during power schedule off hours, and records it as an AKS Node Pool sub-resource.",
     "path": "resource_actions/RSA-wxd1o7s8",
     "readme": null,
     "uses": [
@@ -7357,6 +7442,21 @@
     ],
     "used_by": [
       "blueprints/BP-4zak747g"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "RSA-zt8khwrw",
+    "type": "resource_actions",
+    "name": "Set AKS Node Pool Power Schedule Policy",
+    "description": "Sets whether an AKS node pool follows the cluster's power schedule or stays on, so a schedule that keeps a User pool up stops only the other User pools.",
+    "path": "resource_actions/RSA-zt8khwrw",
+    "readme": null,
+    "uses": [
+      "plugins/OHK-tz1cb4ix"
+    ],
+    "used_by": [
+      "blueprints/BP-20q58q9z"
     ],
     "enabled": true
   },
@@ -7544,6 +7644,7 @@
       "plugins/OHK-xg47m1x2",
       "plugins/OHK-m0s3j1ax",
       "plugins/OHK-k5dwomc6",
+      "plugins/OHK-wgv5b57s",
       "plugins/OHK-nq6rrjxm",
       "plugins/OHK-fdl64nk7",
       "plugins/OHK-jm8j1513",
@@ -7652,14 +7753,16 @@
     "id": "SHM-afng2znd",
     "type": "shared_modules",
     "name": "gke_power_schedule",
-    "description": "Makes a GKE cluster follow CloudBolt's power schedule by resizing its node pools to zero at the off times and restoring their sizes and autoscaling at the on times.",
+    "description": "Makes a GKE cluster follow CloudBolt's power schedule by resizing its node pools to zero at the off times and restoring their sizes and autoscaling at the on times, except pools set to always on.",
     "path": "shared_modules/SHM-afng2znd",
     "readme": "shared_modules/SHM-afng2znd/README.md",
     "uses": [
-      "shared_modules/SHM-4yw92b8x"
+      "shared_modules/SHM-4yw92b8x",
+      "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [
-      "plugins/OHK-k5dwomc6"
+      "plugins/OHK-k5dwomc6",
+      "plugins/OHK-wgv5b57s"
     ]
   },
   {
@@ -7936,10 +8039,12 @@
     "id": "SHM-ptvp0km4",
     "type": "shared_modules",
     "name": "azure_aks",
-    "description": "ARM client, cluster and node pool operations, orchestrator registration, role-assignment helpers, the default baseline, and stop, start and power schedule helpers for Azure Kubernetes Service content.",
+    "description": "ARM client, cluster and node pool operations, orchestrator registration, role-assignment helpers, the default baseline, and stop, start, node pool power policy and power schedule helpers for Azure Kubernetes Service content.",
     "path": "shared_modules/SHM-ptvp0km4",
     "readme": null,
-    "uses": [],
+    "uses": [
+      "shared_modules/SHM-uvuwh2u4"
+    ],
     "used_by": [
       "plugins/OHK-b7poza8x",
       "plugins/OHK-x13tmam0",
@@ -7959,6 +8064,7 @@
       "plugins/OHK-4rucefwc",
       "plugins/OHK-jeighfcq",
       "plugins/OHK-80c4ibdb",
+      "plugins/OHK-tz1cb4ix",
       "plugins/OHK-wyzawt23",
       "plugins/OHK-yxx17o6h",
       "plugins/OHK-wmdr2ef5",
@@ -8115,16 +8221,19 @@
     "id": "SHM-uj1izdsm",
     "type": "shared_modules",
     "name": "eks_nodegroups",
-    "description": "Creates managed node groups on AWS EKS clusters and records them as cluster sub-resources, for the AWS EKS blueprint's Create Node Group build item and Add AWS EKS Nodegroup action.",
+    "description": "Creates, scales and power-schedules managed node groups on AWS EKS clusters, honouring each node group's always-on policy, and records them as cluster sub-resources, for the AWS EKS blueprint.",
     "path": "shared_modules/SHM-uj1izdsm",
     "readme": null,
-    "uses": [],
+    "uses": [
+      "shared_modules/SHM-uvuwh2u4"
+    ],
     "used_by": [
       "plugins/OHK-bfhdr8vx",
       "plugins/OHK-c4gue79a",
       "plugins/OHK-wo1bpehb",
       "plugins/OHK-rbpqlnrs",
-      "plugins/OHK-x1984ik1"
+      "plugins/OHK-x1984ik1",
+      "plugins/OHK-87i16mu7"
     ]
   },
   {
@@ -8136,9 +8245,18 @@
     "readme": "shared_modules/SHM-uvuwh2u4/README.md",
     "uses": [],
     "used_by": [
+      "plugins/OHK-b7poza8x",
+      "plugins/OHK-bfhdr8vx",
+      "plugins/OHK-aaltlvmb",
       "plugins/OHK-x13tmam0",
+      "shared_modules/SHM-ptvp0km4",
       "plugins/OHK-u4k6dg46",
-      "plugins/OHK-shr5y3i6"
+      "shared_modules/SHM-uj1izdsm",
+      "plugins/OHK-shr5y3i6",
+      "shared_modules/SHM-afng2znd",
+      "plugins/OHK-tz1cb4ix",
+      "plugins/OHK-87i16mu7",
+      "plugins/OHK-wgv5b57s"
     ]
   },
   {

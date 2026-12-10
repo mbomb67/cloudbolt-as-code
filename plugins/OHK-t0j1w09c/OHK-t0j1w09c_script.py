@@ -29,6 +29,7 @@ from shared_modules.azure_aks import (
     AKSError,
     NODE_POOL_NAME_RE,
     cluster_for_resource,
+    pool_is_stopped,
     require_running,
     upsert_pool_sub_resource,
     version_key,
@@ -226,6 +227,11 @@ def run(job, resource, **kwargs):
     if state.lower() not in SETTLED_STATES:
         return ("FAILURE", "", f"Node pool '{name}' is {state or 'busy'}; AKS runs one operation on a node "
                 "pool at a time. Try again once it is Succeeded.")
+
+    if pool_is_stopped(pool):
+        # AKS upgrades a stopped node pool and leaves it stopped.
+        # https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+        set_progress(f"Node pool '{name}' is stopped; AKS upgrades it and it stays stopped.")
 
     if target == NODE_IMAGE:
         return upgrade_node_image(resource, cluster, name, pool)
