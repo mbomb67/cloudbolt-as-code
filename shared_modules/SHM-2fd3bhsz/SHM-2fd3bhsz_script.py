@@ -149,6 +149,15 @@ POLL_SECONDS = 5
 IMAGE_FAILURE_GRACE_SECONDS = 90
 CONNECT_WAIT_SECONDS = 120
 REQUEST_TIMEOUT = 30
+# A brand-new cluster can report ready before its DNS pods are; see _wait_for_cluster_dns.
+DNS_WAIT_SECONDS = 300
+HELM_ATTEMPTS = 3
+HELM_RETRY_SECONDS = 30
+# Go's resolver error when the cluster DNS Service has no ready pods behind it yet, e.g.
+# "lookup registry.stormforge.io on 34.118.224.10:53: read udp ...: connection refused".
+# "no such host" is left out: that answer came from a working DNS server.
+DNS_FAILURE = re.compile(
+    r"lookup \S+ on \S+:53: .*?(connection refused|i/o timeout|server misbehaving|no route to host)")
 
 MANAGED_LABELS = {"app.kubernetes.io/managed-by": "cloudbolt"}
 
@@ -908,6 +917,46 @@ def _ready_nodes(kube):
     return count
 
 
+def _wait_for_cluster_dns(kube, progress):
+    """Wait until a pod behind the cluster DNS Service is Ready; True when DNS is ready or not ours to wait for.
+
+    A new GKE cluster reports RUNNING with nodes Ready while its kube-dns pods
+    are still starting, so the first pod that resolves a name (Helm pulling
+    the chart) gets "connection refused" from the DNS Service IP. That Service
+    is kube-system/kube-dns: GKE runs kube-dns itself, and CoreDNS (EKS, AKS)
+    keeps the kube-dns Service name for backward compatibility. The pods it
+    routes to are the ones its selector matches, read here rather than
+    assumed; a pod is an endpoint once its Ready condition is True.
+      https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+      https://kubernetes.io/docs/concepts/services-networking/service/#services-in-kubernetes
+      https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-conditions
+    Nothing to wait for when there is no such Service (OpenShift runs DNS in
+    openshift-dns) or no pod behind it (GKE with Cloud DNS lets kube-dns be
+    scaled to zero: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cloud-dns).
+    On a cluster whose DNS is already up this is two reads and no wait.
+    """
+    service = kube.get("/api/v1/namespaces/kube-system/services/kube-dns")
+    selector = ((service or {}).get("spec") or {}).get("selector") or {}
+    if not selector:
+        return True
+    label_selector = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
+    deadline = time.time() + DNS_WAIT_SECONDS
+    while True:
+        pods = (kube.get("/api/v1/namespaces/kube-system/pods",
+                         params={"labelSelector": label_selector}) or {}).get("items") or []
+        if not pods:
+            return True
+        if any(c.get("type") == "Ready" and c.get("status") == "True"
+               for pod in pods for c in (pod.get("status") or {}).get("conditions") or []):
+            return True
+        if time.time() > deadline:
+            logger.warning("Cluster DNS pods (%s) not Ready after %s s; running Helm anyway",
+                           label_selector, DNS_WAIT_SECONDS)
+            return False
+        progress("Waiting for the cluster's DNS pods (kube-system/kube-dns) to be ready")
+        time.sleep(POLL_SECONDS)
+
+
 def _helm_managed(obj):
     metadata = (obj or {}).get("metadata") or {}
     return ((metadata.get("labels") or {}).get("app.kubernetes.io/managed-by") == "Helm"
@@ -1080,9 +1129,20 @@ def install_or_upgrade(resource, version=None, progress=set_progress):
     verb = "Installing" if current is None else ("Reinstalling" if current == target else "Upgrading")
     change = target if current in (None, target) else f"{current} -> {target}"
     progress(f"{verb} StormForge agent {change} on {kube.kind} cluster {name}")
-    succeeded, output = run_helm(kube, values, target, image, extra_env, progress)
-    if output:
-        logger.info("Helm output:\n%s", output)
+    _wait_for_cluster_dns(kube, progress)
+    # Helm's chart pull is the cluster's first DNS lookup; a DNS Service that
+    # is not answering yet is retried, any other failure is reported at once.
+    # `helm upgrade --install` is idempotent, so a second run is safe.
+    for attempt in range(1, HELM_ATTEMPTS + 1):
+        succeeded, output = run_helm(kube, values, target, image, extra_env, progress)
+        if output:
+            logger.info("Helm output (attempt %s):\n%s", attempt, output)
+        if succeeded or attempt == HELM_ATTEMPTS or not DNS_FAILURE.search(output or ""):
+            break
+        wait = HELM_RETRY_SECONDS * attempt
+        progress(f"Cluster DNS is not answering yet; retrying Helm in {wait} s "
+                 f"(attempt {attempt + 1} of {HELM_ATTEMPTS})")
+        time.sleep(wait)
     if not succeeded:
         # --rollback-on-failure puts an existing release back, so report what is running now.
         try:
