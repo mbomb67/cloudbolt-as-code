@@ -63,6 +63,7 @@ from infrastructure.models import CustomField, Environment
 from resources.models import Resource
 from shared_modules.azure_aks import (
     AKSError,
+    AKSStoppedError,
     MSI_API_VERSION,
     assign_role,
     cluster_for_resource,
@@ -70,6 +71,7 @@ from shared_modules.azure_aks import (
     guid_or_none,
     is_aks_cluster,
     list_role_assignments,
+    require_running,
 )
 from utilities.exceptions import CloudBoltException
 from utilities.logger import ThreadLogger
@@ -524,6 +526,17 @@ def load_cluster(resource):
     if orchestrator is None:
         raise ValueError(f"no Kubernetes container orchestrator with id={orchestrator_id}")
     cluster_name = resource.get_value_for_custom_field(CF_PREFIX + "cluster") or orchestrator.name
+    # Every caller goes on to call the Kubernetes API, which is down while the
+    # cluster is stopped. Say so instead of letting that call time out.
+    # https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    cluster_resource = load_cluster_resource(resource)
+    if cluster_resource is not None:
+        try:
+            require_running(cluster_resource)
+        except AKSStoppedError:
+            raise
+        except AKSError as exc:
+            logger.warning("Could not check the power state of %s: %s", cluster_resource, exc)
     return namespace, orchestrator, cluster_name
 
 
@@ -714,7 +727,11 @@ def create_landing_zone(resource, cluster_resource, orchestrator, namespace, tie
     ordering_group = getattr(resource, "group", None)
     try:
         cluster = cluster_for_resource(cluster_resource)
-        cluster_json = cluster.get()
+        # AKS allows only start and delete on a stopped cluster, and the
+        # Kubernetes API is down, so refuse before anything is created.
+        cluster_json = require_running(cluster_resource, cluster)
+    except AKSStoppedError as exc:
+        return "FAILURE", "", str(exc)
     except AKSError as exc:
         return "FAILURE", "", f"Could not read AKS cluster '{cluster_resource.name}': {exc}"
 
@@ -840,7 +857,7 @@ def change_tier(resource, tier_key):
     Returns a list of progress messages; raises AccessError or AKSError.
     """
     tier = get_tier(tier_key)
-    namespace, cluster, _ = access_context(resource)
+    namespace, cluster, _ = access_context(resource, running=True)
 
     def mutate(props):
         props["defaultResourceQuota"] = managed_quota_for_tier(tier)
@@ -865,7 +882,7 @@ def change_tier(resource, tier_key):
 
 def set_expiration_annotation(resource, new_date):
     """Write the lease-expires annotation through ARM (the Kubernetes API may not change it)."""
-    namespace, cluster, _ = access_context(resource)
+    namespace, cluster, _ = access_context(resource, running=True)
 
     def mutate(props):
         props.setdefault("annotations", {})[ANNOTATION_EXPIRES] = new_date.isoformat()
@@ -1147,8 +1164,11 @@ def _principal_of(assignment):
     return str((assignment.get("properties") or {}).get("principalId", "")).lower()
 
 
-def access_context(resource):
-    """(namespace, AKSCluster, cluster_json) for a namespace Resource; AccessError names what is missing."""
+def access_context(resource, running=False):
+    """(namespace, AKSCluster, cluster_json) for a namespace Resource; AccessError names what is missing.
+
+    ``running`` makes a stopped cluster an AccessError carrying the stopped
+    message, for callers that change the managed namespace."""
     namespace = resource.get_value_for_custom_field(CF_PREFIX + "name") if resource else None
     if not namespace:
         raise AccessError(f"The resource has no '{CF_PREFIX}name' value.")
@@ -1157,7 +1177,7 @@ def access_context(resource):
         raise AccessError("The namespace records no cluster resource.")
     try:
         cluster = cluster_for_resource(cluster_resource)
-        cluster_json = cluster.get()
+        cluster_json = require_running(cluster_resource, cluster) if running else cluster.get()
     except AKSError as exc:
         raise AccessError(str(exc))
     return namespace, cluster, cluster_json

@@ -120,6 +120,27 @@ def _without_none(values):
     return {k: v for k, v in values.items() if v not in (None, "")}
 
 
+def _cluster_paused(item):
+    """True while the cluster is Stopped or moving between Stopped and Running.
+    AKS allows only start and delete then, and the node pools and the Kubernetes
+    API are unreliable, so discovery records the cluster's own state and leaves
+    everything under it alone.
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    """
+    props = item.get("properties") or {}
+    power = (props.get("powerState") or {}).get("code")
+    return power == "Stopped" or props.get("provisioningState") in ("Stopping", "Starting")
+
+
+def _paused_pool_dict(record, item):
+    """A node pool record of a paused cluster: matched, with only its power state
+    updated. The last known node counts stay, and nothing is retired."""
+    values = {RESOURCE_IDENTIFIER: _stored_id(record)}
+    if ((item.get("properties") or {}).get("powerState") or {}).get("code") == "Stopped":
+        values["aks_pool_power_state"] = "Stopped"
+    return values
+
+
 def cluster_dict(item, rh, arm, resource):
     """The values the sync sets on a cluster's resource, matching the parameters
     the build stores. ``resource`` is the resource already tracking the cluster,
@@ -139,9 +160,8 @@ def cluster_dict(item, rh, arm, resource):
         values["lifecycle"] = "ACTIVE"
         set_progress(f"Recovering '{name}': its CloudBolt build failed after Azure created it.")
 
-    power = ((item.get("properties") or {}).get("powerState") or {}).get("code")
-    if power == "Stopped":
-        set_progress(f"'{name}' is stopped; its orchestrator credentials were not refreshed.")
+    if _cluster_paused(item):
+        set_progress(f"'{name}' is stopped or changing power state; its orchestrator credentials were not refreshed.")
         return _without_none(values)
     try:
         orchestrator, env, created = ensure_orchestrator(
@@ -224,6 +244,12 @@ def discover_resources(**kwargs):
 
             # Node pools of a cluster CloudBolt already tracks.
             records = _pool_records(resource, known)
+            if _cluster_paused(item):
+                # Do not list the pools: a stopped cluster reports no usable node
+                # counts, and an unanswered listing must never retire a pool.
+                set_progress(f"'{name}' is stopped or changing power state; its node pool records keep their last known counts.")
+                discovered.extend(_paused_pool_dict(r, item) for r in records.values())
+                continue
             try:
                 pools = AKSCluster(arm, resource_group, name).list_pools()
             except AKSError as exc:

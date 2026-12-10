@@ -1,0 +1,17 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-ptvp0km4"
+        ]
+    },
+    "description": "Turns on the OIDC issuer, workload identity and the Azure Disk, Azure Files and snapshot CSI drivers the cluster lacks, and records its default StorageClass. Enabling the OIDC issuer restarts the API server briefly and cannot be undone.",
+    "id": "OHK-b1iilcrm",
+    "last_updated": "2026-12-09",
+    "max_retries": 0,
+    "name": "Apply AKS Cluster Baseline",
+    "resource_technologies": [],
+    "script_filename": "OHK-b1iilcrm_script.py",
+    "shared": true,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

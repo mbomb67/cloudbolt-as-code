@@ -1,0 +1,31 @@
+{
+    "action_input_default_values": [],
+    "allow_scheduling": false,
+    "always_allow_to_run": false,
+    "auto_submit_order": false,
+    "dangerous": false,
+    "dependencies": {
+        "hook": "plugins/OHK-b1iilcrm"
+    },
+    "dialog_message": "Turns on the OIDC issuer, workload identity and the disk, file and snapshot CSI drivers the cluster lacks. Turning on the OIDC issuer restarts the API server briefly and cannot be undone.",
+    "dialog_title_template": "",
+    "enabled": true,
+    "extra_classes": "fas fa-clipboard-check",
+    "hide_from_mcp": false,
+    "id": "RSA-nekzwaoz",
+    "is_synchronous": false,
+    "label": "Apply AKS Cluster Baseline",
+    "last_updated": "2026-12-09",
+    "list_view_visible": false,
+    "mcp_destructive_hint": null,
+    "mcp_idempotent_hint": null,
+    "mcp_open_world_hint": null,
+    "mcp_read_only_hint": null,
+    "mcp_tool_description": "",
+    "mcp_tool_name": "",
+    "mcp_tool_title": "",
+    "new_tab_url": null,
+    "requires_approval": false,
+    "sequence": null,
+    "submit_button_label": ""
+}

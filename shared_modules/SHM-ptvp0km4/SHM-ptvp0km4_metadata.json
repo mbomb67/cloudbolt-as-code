@@ -1,5 +1,5 @@
 {
-    "description": "ARM client, cluster and node pool operations, orchestrator registration, and role-assignment helpers for Azure Kubernetes Service content.",
+    "description": "ARM client, cluster and node pool operations, orchestrator registration, role-assignment helpers, the default baseline, and stop, start and power schedule helpers for Azure Kubernetes Service content.",
     "id": "SHM-ptvp0km4",
     "label": "Azure AKS",
     "max_retries": 0,

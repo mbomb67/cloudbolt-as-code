@@ -3,13 +3,14 @@
         "blueprints/BP-20q58q9z",
         "blueprints/BP-dogqi827",
         "extensions/XUI-nr5iiu60",
-        "extensions/XUI-wyauaxbl"
+        "extensions/XUI-wyauaxbl",
+        "recurring_jobs/RJB-2h5qb0s0"
     ],
-    "description": "Provisions Azure Kubernetes Service clusters and managed-namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, and the StormForge tabs for clusters running the StormForge agent.",
+    "description": "Provisions Azure Kubernetes Service clusters and managed-namespace landing zones with their day-2 actions, the UI extension that adds cluster and namespace tabs, the StormForge tabs for clusters running the StormForge agent, and the recurring job that applies cluster power schedules.",
     "id": "PKG-yrpqo1o0",
-    "last_updated": "2026-11-09",
+    "last_updated": "2026-12-09",
     "metadata_version": "2026.1.0",
     "minimum_version_required": "",
     "name": "Azure AKS",
-    "version": "1.1.0"
+    "version": "1.2.0"
 }

@@ -43,7 +43,7 @@ from shared_modules.aks_namespace import (
     tier_options,
     validate_namespace_name,
 )
-from shared_modules.azure_aks import is_aks_cluster
+from shared_modules.azure_aks import AKSError, is_aks_cluster, require_running
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
@@ -120,6 +120,12 @@ def run(job, resource=None, **kwargs):
         group = None
     if group is None:
         return "FAILURE", "", f"Group id={group_id_str} not found."
+
+    # A stopped cluster cannot take a namespace; refuse before filing the resource.
+    try:
+        require_running(cluster)
+    except AKSError as exc:
+        return "FAILURE", "", str(exc)
 
     orchestrator = load_orchestrator(orchestrator_id_for_cluster(cluster))
     if orchestrator is None:

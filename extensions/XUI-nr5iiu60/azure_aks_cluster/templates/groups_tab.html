@@ -5,24 +5,19 @@
   <div class="aks-flat">
     <div class="aks-hero-top">
       <div>
-        <div class="aks-eyebrow"><i class="bi bi-people-fill" aria-hidden="true"></i> {% trans "Groups" %}</div>
+        <div class="aks-eyebrow"><i class="bi bi-people-fill" aria-hidden="true"></i> {% trans "Namespace ordering" %}</div>
         <div class="aks-title">{{ cluster_name }}</div>
         <div class="aks-sub">{% trans "CloudBolt groups that may order namespaces on this cluster" %}</div>
       </div>
       <div class="aks-tools">
-        {% if add_url %}
-        <a class="btn btn-sm btn-primary open-dialog" href="{{ add_url }}">
-          <i class="bi bi-person-plus" aria-hidden="true"></i> {% trans "Add groups" %}
-        </a>
-        {% endif %}
         <button type="button" class="btn btn-sm btn-outline-secondary" data-aks-refresh title="{% trans 'Read the groups again' %}">
-          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {% trans "Reload" %}
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {% trans "Refresh" %}
         </button>
       </div>
     </div>
   </div>
 
-  {# ── Entitled groups: the panel renders its own card, heading and table ── #}
+  {# ── Environment and entitled groups: the panel renders its own cards, heading and table ── #}
   <div data-aks-panel="groups" data-aks-src="{{ groups_url }}" data-aks-loading="CloudBolt"></div>
 </div>
 

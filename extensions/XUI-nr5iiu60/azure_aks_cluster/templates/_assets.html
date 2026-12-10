@@ -24,6 +24,21 @@
     --aks-bad: var(--bs-danger, #dc3545);
   }
   .aksx .aks-card { background: var(--aks-card); border: 1px solid var(--aks-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+  {# Power Schedule: the Schedule and Status cards side by side (same height), the help card under them at the same width #}
+  .aksx .aks-ps { margin-bottom: 16px; }
+  .aksx .aks-ps-block { display: inline-flex; flex-direction: column; gap: 16px; max-width: 100%; min-width: min(100%, 560px); vertical-align: top; }
+  .aksx .aks-ps-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+  .aksx .aks-ps-block .aks-card { margin-bottom: 0; }
+  {# Side by side the cards keep their natural widths; when they do not fit they wrap and grow so each fills its line, the same width as the help card. #}
+  .aksx .aks-ps-top > .aks-card { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+  .aksx .aks-ps-top .aks-body { min-width: 0; overflow-x: auto; }
+  .aksx .aks-ps-help { width: 0; min-width: 100%; }
+  .aksx .aks-body { padding: 20px 24px; }
+  .aksx .aks-status { display: flex; flex-direction: column; gap: 16px; }
+  .aksx .aks-status .v { display: flex; align-items: flex-start; gap: 8px; }
+  .aksx .aks-status .v > .bi { flex: 0 0 auto; margin-top: 2px; }
+  .aksx .aks-status .aks-ok-icon { color: var(--aks-ok); }
+  .aksx .aks-status-pair { display: flex; flex-wrap: wrap; gap: 16px 32px; }
   .aksx .aks-flat { margin-bottom: 26px; }
   .aksx .aks-flat > .aks-hero-top { padding: 0; }
   .aksx .aks-flat > .aks-card-h { padding: 0 0 12px; border-bottom: 0; }
@@ -45,18 +60,11 @@
   .aksx .aks-card-t { font-size: 16px; font-weight: 700; }
   .aksx .aks-card-tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .aksx .aks-card-tools .form-control { width: 220px; max-width: 100%; }
-  {# Essentials: two columns of label / value rows, like the portal's Overview #}
-  .aksx .aks-ess { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 48px; padding: 16px 24px; }
-  .aksx .aks-ess dl { margin: 0; }
-  .aksx .aks-kv { display: grid; grid-template-columns: minmax(120px, 42%) minmax(0, 1fr); gap: 12px; padding: 6px 0; font-size: 13.5px; align-items: baseline; }
-  .aksx .aks-kv dt { font-weight: 600; color: var(--aks-muted); margin: 0; }
-  .aksx .aks-kv dd { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
-  .aksx .aks-props { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 26px; }
-  .aksx .aks-props .aks-card { margin-bottom: 0; }
-  .aksx .aks-props dl { margin: 0; padding: 16px 24px; }
   .aksx .aks-table { width: 100%; font-size: 13.5px; border-collapse: collapse; margin: 0; }
   .aksx .aks-table th { font-size: 12.5px; font-weight: 700; color: var(--bs-body-color, #212529); padding: 16px 10px; border-bottom: 1px solid var(--aks-rule); text-align: left; white-space: nowrap; vertical-align: bottom; }
   .aksx .aks-table td { padding: 16px 10px; border-bottom: 1px solid var(--aks-rule); vertical-align: middle; font-weight: 600; }
+  .aksx .aks-table td.aks-wrap { overflow-wrap: anywhere; }
+  .aksx .aks-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
   .aksx .aks-table tbody tr:hover td { box-shadow: inset 0 0 0 999px var(--aks-surface-2); }
   .aksx .aks-table tfoot td { font-weight: 700; color: var(--aks-soft); }
   .aksx .aks-card .aks-table tr > :first-child { padding-left: 24px; }
@@ -103,8 +111,9 @@
   .aksx .aks-meter-bad > span { background: var(--aks-bad); }
   .aksx .aks-cond { display: inline-flex; align-items: center; gap: 4px; color: var(--aks-warn-text); font-size: 12px; font-weight: 700; margin-right: 8px; white-space: nowrap; }
   .aksx .aks-row-tools { display: flex; gap: 6px; white-space: nowrap; justify-content: flex-end; }
-  .aksx .aks-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 26px; }
-  .aksx .aks-stat { background: var(--aks-card); border: 1px solid var(--aks-line); border-radius: 12px; padding: 20px 24px; }
+  {# Content-width summary cards, left-aligned #}
+  .aksx .aks-stats { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 26px; }
+  .aksx .aks-stat { flex: 0 1 auto; min-width: 170px; background: var(--aks-card); border: 1px solid var(--aks-line); border-radius: 12px; padding: 20px 24px; }
   .aksx .aks-stat .k { margin-bottom: 6px; }
   .aksx .aks-stat .v { font-size: 24px; font-weight: 700; }
   .aksx .aks-stat .v .aks-muted { font-size: 13.5px; }
@@ -147,8 +156,9 @@
       $panel.load(url, function (response, status, xhr) {
         if (status === "error") {
           $panel.html('<div class="aks-card"><div class="aks-alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>Could not load this panel (HTTP ' + xhr.status + ').</div></div></div>');
-        } else if (window.c2 && c2.tooltips) {
-          c2.tooltips.init($panel);
+        } else {
+          if (window.c2 && c2.tooltips) { c2.tooltips.init($panel); }
+          $panel.trigger("aksx:loaded");
         }
       });
     }

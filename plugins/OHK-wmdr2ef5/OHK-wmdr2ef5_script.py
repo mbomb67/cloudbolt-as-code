@@ -48,7 +48,7 @@ from shared_modules.aks_namespace import (
     remove_namespace_record,
     remove_pipeline_identity,
 )
-from shared_modules.azure_aks import AKSError, cluster_for_resource
+from shared_modules.azure_aks import AKSError, AKSStoppedError, cluster_for_resource, require_running
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
@@ -174,13 +174,21 @@ def run(job, resource=None, **kwargs):
         return _gone(env, orchestrator, namespace,
                      f"Cannot reach the AKS cluster of '{namespace}' ({exc}); assuming it is already deleted.", [])
 
+    # Read the cluster before anything is removed: AKS allows only start and
+    # delete on a stopped cluster, so a stopped one is refused here rather
+    # than half deleted.
+    try:
+        cluster_json = cluster.get(allow_404=True)
+        if cluster_json is not None:
+            require_running(cluster_resource, cluster, cluster_json=cluster_json)
+    except AKSStoppedError as exc:
+        return "FAILURE", "", f"Namespace '{namespace}' was not deleted. {exc}"
+    except AKSError as exc:
+        return "FAILURE", "", f"Could not read AKS cluster '{cluster.name}': {exc}"
+
     # ---- Pipeline identities (they outlive the cluster) --------------------
     warnings = [_remove_pipeline_identities(resource)]
 
-    try:
-        cluster_json = cluster.get(allow_404=True)
-    except AKSError as exc:
-        return "FAILURE", "", f"Could not read AKS cluster '{cluster.name}': {exc}"
     if cluster_json is None:
         return _gone(env, orchestrator, namespace,
                      f"AKS cluster '{cluster.name}' no longer exists, so namespace '{namespace}' went with it.",
