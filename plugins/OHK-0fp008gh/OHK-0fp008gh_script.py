@@ -15,6 +15,7 @@ from common.methods import set_progress
 from shared_modules.azure_aks import (
     AKSError,
     cluster_for_resource,
+    is_stopped,
     pool_label,
     stamp_cluster,
     sync_pool_sub_resources,
@@ -28,12 +29,27 @@ def run(job, resource, **kwargs):
     try:
         cluster = cluster_for_resource(resource)
         cluster_json = cluster.get()
-        pools = cluster.list_pools()
     except AKSError as exc:
         return "FAILURE", "", str(exc)
 
+    # A stopped cluster keeps its last known node counts and loses no sub-resource.
+    # https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+    stopped = is_stopped(cluster_json) or (cluster_json.get("properties") or {}).get("provisioningState") in (
+        "Stopping", "Starting")
+    try:
+        pools = cluster.list_pools()
+    except AKSError as exc:
+        if not stopped:
+            return "FAILURE", "", str(exc)
+        # Whether node pools answer on a stopped cluster is not documented.
+        stamp_cluster(resource, cluster_json)
+        return "SUCCESS", (
+            f"Cluster '{cluster.name}' is stopped. Its node pools could not be read, so the node pool "
+            f"records keep the last known counts ({exc})."
+        ), ""
+
     stamp_cluster(resource, cluster_json)
-    created, updated, removed = sync_pool_sub_resources(resource, pools)
+    created, updated, removed = sync_pool_sub_resources(resource, pools, cluster_stopped=stopped)
 
     props = cluster_json.get("properties") or {}
     lines = [pool_label(pool) for pool in pools]
@@ -46,4 +62,6 @@ def run(job, resource, **kwargs):
         f"{props.get('provisioningState')}) has {len(pools)} node pool(s). AKS Node Pool "
         f"sub-resources: {created} created, {updated} updated, {removed} removed."
     )
+    if stopped:
+        summary += " The cluster is stopped, so the node counts shown are the last known ones."
     return "SUCCESS", "\n".join([summary] + lines), ""

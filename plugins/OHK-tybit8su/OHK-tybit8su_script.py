@@ -84,7 +84,7 @@ from shared_modules.aks_namespace import (
     render_access,
     set_environment_quota,
 )
-from shared_modules.azure_aks import AKSError, cluster_for_resource, resource_gone
+from shared_modules.azure_aks import AKSError, cluster_for_resource, resource_gone, stored_power_state
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
@@ -232,6 +232,19 @@ def discover_resources(**kwargs):
     returned = set()
 
     for cluster_resource, orchestrator_id in cluster_resources():
+        # AKS allows only start and delete on a stopped cluster, and its
+        # Kubernetes API is down, so nothing about its namespaces can be read
+        # or proven gone. Return them as they are.
+        # https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+        if (stored_power_state(cluster_resource) == "Stopped"
+                or cluster_resource.get_value_for_custom_field("aks_provisioning_state") in ("Stopping", "Starting")):
+            set_progress(f"Skipping cluster {cluster_resource.name}: it is stopped or changing power state, "
+                         "so its namespaces are left as they are.")
+            for key, (stored, resource) in known.items():
+                if resource.parent_resource_id == cluster_resource.id and resource.lifecycle == "ACTIVE":
+                    returned.add(key)
+                    discovered.append(_untouched(stored))
+            continue
         try:
             cluster = cluster_for_resource(cluster_resource)
             set_progress(f"Discovering managed namespaces on '{cluster.name}'...")

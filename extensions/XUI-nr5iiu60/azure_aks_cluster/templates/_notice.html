@@ -1,0 +1,12 @@
+{% comment %}
+  The stopped notice from views._stopped_notice(): a neutral banner (a warning
+  when nothing will start the cluster again) with the Start cluster button
+  when the viewer may run Start or Stop AKS Cluster. Needs notice.
+{% endcomment %}{% load i18n %}
+<div class="aks-banner{% if notice.style == 'info' %} aks-banner-info{% endif %}">
+  <i class="bi {{ notice.icon }}" aria-hidden="true"></i>
+  <div class="aks-banner-body"><div class="aks-banner-t">{{ notice.text }}</div></div>
+  {% if notice.start_url %}
+  <a class="btn btn-sm btn-primary aks-banner-btn open-dialog" href="{{ notice.start_url }}"><i class="bi bi-play-circle" aria-hidden="true"></i> {% trans "Start cluster" %}</a>
+  {% endif %}
+</div>
