@@ -7,10 +7,14 @@ cluster resource) only acts on servers, so the recurring job Scale GKE Node
 Pools on Power Schedule (RECURRING_JOB_NAME, plugins/OHK-k5dwomc6) calls this
 module every 15 minutes. GKE has no cluster stop: at a scheduled off every
 node pool is resized to zero nodes, and at the next scheduled on the sizes
-saved at the off are restored.
+saved at the off are restored. A node pool whose GKE Node Pool sub-resource has
+the power schedule policy "always_on" (cluster_power_schedule, SHM-uvuwh2u4)
+is never scaled down; one that is always_on yet held at zero is restored.
 
   start_power_schedule / finish_power_schedules / apply_power_schedule
       The two phases of one run, and both for one cluster.
+  restore_always_on_pools(cluster_resource, now_utc, only=None)
+      Restores always_on pools the schedule still holds at zero, now.
   next_step(kind, pool_json, total_nodes, entry, zones)
       What a node pool still needs for a scheduled on or off (pure).
   schedule_boundary / next_boundary / power_schedule_status
@@ -32,12 +36,14 @@ from zoneinfo import ZoneInfo
 
 from common.methods import set_progress
 from infrastructure.models import CustomField
+from shared_modules.cluster_power_schedule import POLICY_ALWAYS_ON, pool_policy
 from shared_modules.gcp_gke import (
     SCHEDULE_SAVED_SIZES_FIELD,
     GKEError,
     cluster_for_resource,
     describe_hold,
     is_busy_error,
+    pool_sub_resources,
     pool_zones,
     schedule_holds,
     upsert_pool_sub_resource,
@@ -230,7 +236,15 @@ def _blank_result(cluster, action="none", boundary=None):
         "changed": [],
         "skipped": [],
         "waiting": [],
+        "kept_on": [],
         "errors": [],
+    }
+
+
+def always_on_pools(cluster_resource):
+    """Names of the node pools whose sub-resource says always_on (a pool without one follows the schedule)."""
+    return {
+        sub.name for sub in pool_sub_resources(cluster_resource) if pool_policy(sub) == POLICY_ALWAYS_ON
     }
 
 
@@ -323,6 +337,11 @@ def _update_saved(plan, name, entry):
     plan["saved"] = holds
 
 
+def _item_kind(plan, item):
+    """"on" or "off" for one pool: the plan's, except an always_on pool is only ever restored ("on")."""
+    return item.get("kind") or plan["kind"]
+
+
 def _begin_step(plan, item, pool_json, total, step, progress):
     """
     Issue ``step`` for a pool without waiting. Off saves the pool's entry to
@@ -334,7 +353,7 @@ def _begin_step(plan, item, pool_json, total, step, progress):
     https://cloud.google.com/kubernetes-engine/docs/troubleshooting/concurrent-operations
     """
     cluster, resource, name = plan["gke"], plan["resource"], item["name"]
-    if plan["kind"] == "off":
+    if _item_kind(plan, item) == "off":
         zones = pool_zones(pool_json, plan["cluster_json"])
         _update_saved(plan, name, saved_entry(pool_json, total, zones, schedule_holds(resource).get(name)))
     what, value = step
@@ -355,7 +374,122 @@ def _begin_step(plan, item, pool_json, total, step, progress):
     return True
 
 
-def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE):
+def _open_cluster(plan, progress):
+    """
+    Read the cluster and its node pools into ``plan``. Returns (pools, sizes),
+    or None after recording why not (a busy cluster is an error only when
+    ``plan["kind"]`` says a scheduled change is due, or a caller named pools).
+    https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/get
+    """
+    result, resource = plan["result"], plan["resource"]
+    cluster_name = result["cluster"]
+    try:
+        cluster = cluster_for_resource(resource)
+        cluster_json = cluster.get() or {}
+    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
+        result["errors"].append(f"{cluster_name}: could not read the cluster: {err}")
+        return None
+    plan.update(gke=cluster, cluster_json=cluster_json)
+    status = str(cluster_json.get("status") or "")
+    if status in CLUSTER_BUSY_STATUSES:
+        if plan["kind"] or plan["explicit"]:
+            result["errors"].append(f"{cluster_name} is {status}; node pools cannot be changed now, retried on "
+                                    "the next run")
+        return None
+    try:
+        pools = cluster.list_pools()
+        sizes = cluster.pool_sizes(pools)
+    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
+        result["errors"].append(f"{cluster_name}: could not list node pools: {err}")
+        return None
+    names = {p.get("name") for p in pools}
+    # Entries for pools that no longer exist are dropped.
+    plan["saved"] = {k: v for k, v in schedule_holds(resource).items() if k in names}
+    return pools, sizes
+
+
+def _plan_pools(plan, pools, sizes, progress, only=None):
+    """
+    Add every pool that may need a step to the work list and issue its first
+    step. An always_on pool is never scaled down: at an off it is skipped
+    (and named in result["kept_on"]) unless the schedule still holds it, in
+    which case it is restored like at an on. ``only`` limits the pools looked
+    at to those names. A pool whose status is not RUNNING, or that GKE refused
+    as busy, stays in the work list and is retried in phase two.
+    """
+    result, cluster_json = plan["result"], plan["cluster_json"]
+    kind = plan["kind"]
+    keep_on = always_on_pools(plan["resource"])
+    kept = []
+    for pool in pools:
+        name = pool.get("name")
+        if only is not None and name not in only:
+            continue
+        item = {"name": name, "op": None, "ran": False, "done": False, "kind": kind}
+        if name in keep_on and kind != "on":
+            if name in plan["saved"]:
+                item["kind"] = "on"
+            elif kind == "off":
+                item["done"] = True
+                kept.append(name)
+                plan["work"].append(item)
+                continue
+        if item["kind"] is None:
+            continue
+        plan["work"].append(item)
+        if str(pool.get("status") or "") not in POOL_SETTLED_STATUSES:
+            continue
+        try:
+            total = sizes.get(name)
+            step = next_step(item["kind"], pool, total, plan["saved"].get(name),
+                             pool_zones(pool, cluster_json))
+            if step is not None:
+                _begin_step(plan, item, pool, total, step, progress)
+        except Exception as err:  # noqa: BLE001 - one node pool must not stop the others
+            result["errors"].append(f"{result['cluster']}/{name}: {err}")
+            item["done"] = True
+    if kept:
+        result["kept_on"] = kept
+        progress(f"Keeping node pool(s) {', '.join(kept)} on {result['cluster']} running: their power schedule "
+                 "policy is always on")
+
+
+def _blank_plan(cluster_resource, now_utc):
+    cluster_name = cluster_resource.get_cf_values_as_dict().get("gke_cluster_name") or cluster_resource.name
+    return {
+        "resource": cluster_resource,
+        "result": _blank_result(cluster_name),
+        "kind": None,
+        "explicit": False,
+        "when": None,
+        "stamp": None,
+        "now": now_utc,
+        "saved": {},
+        "gke": None,
+        "cluster_json": None,
+        "work": [],
+    }
+
+
+def restore_always_on_pools(cluster_resource, now_utc, progress=None, only=None, timeout=600,
+                            poll_seconds=POLL_SECONDS):
+    """
+    Restore, at once, the always_on node pools the schedule still holds at zero
+    (a saved-size entry): size first, then the saved autoscaling, then the
+    entry is dropped. ``only`` limits it to those pool names. Waits up to
+    ``timeout`` seconds and returns the result dict of finish_power_schedules
+    (action "none" when nothing needed restoring). It does not stamp the
+    schedule state, so a scheduled off or on is still applied on its own.
+    """
+    progress = progress or set_progress
+    plan = start_power_schedule(cluster_resource, now_utc, progress, restore_only=True, only=only)
+    if plan["result"]["action"] == "none":
+        return plan["result"]
+    return finish_power_schedules([plan], timeout, progress, poll_seconds=poll_seconds)[0]
+
+
+def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE, restore_only=False,
+                         only=None):
     """
     Phase one for a cluster: decide whether its latest scheduled transition is
     due and, when it is, issue the first step of every node pool that needs
@@ -367,87 +501,62 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
     takes node pool changes, and must not use node auto-provisioning, which
     would create new pools after an off. A pool GKE refuses as busy, or whose
     status is not RUNNING, stays in the work list and is retried in phase two.
-    https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/get
+
+    Node pools whose sub-resource policy is always_on are never scaled down.
+    On every call (due or not, or with restore_only) an always_on pool that is
+    still held at zero is restored, so switching a pool to always on takes
+    effect on the next run; a call with nothing due and nothing to restore
+    makes no Google Cloud request. A restore-only plan has action "restore".
     https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters#ClusterAutoscaling
     """
     progress = progress or set_progress
-    cluster_name = cluster_resource.get_cf_values_as_dict().get("gke_cluster_name") or cluster_resource.name
-    result = _blank_result(cluster_name)
-    plan = {
-        "resource": cluster_resource,
-        "result": result,
-        "kind": None,
-        "when": None,
-        "stamp": None,
-        "now": now_utc,
-        "saved": {},
-        "gke": None,
-        "cluster_json": None,
-        "work": [],
-    }
-    found = schedule_boundary(cluster_resource, now_utc)
-    if found is None:
-        return plan
-    kind, when = found
-    stamp = _iso(when)
-    result["boundary"] = stamp
-    if now_utc - when > max_age:
-        return plan
-    if cluster_resource.get_cf_values_as_dict().get(SCHEDULE_LAST_APPLIED_FIELD) == stamp:
+    plan = _blank_plan(cluster_resource, now_utc)
+    plan["explicit"] = only is not None
+    result = plan["result"]
+    due = None
+    found = None if restore_only else schedule_boundary(cluster_resource, now_utc)
+    if found is not None:
+        kind, when = found
+        stamp = _iso(when)
+        result["boundary"] = stamp
+        if now_utc - when <= max_age and cluster_resource.get_cf_values_as_dict().get(
+                SCHEDULE_LAST_APPLIED_FIELD) != stamp:
+            due = (kind, when, stamp)
+
+    if due is None:
+        # Nothing is due: only an always_on pool still held at zero needs a look.
+        pending = set(schedule_holds(cluster_resource)) & always_on_pools(cluster_resource)
+        if only is not None:
+            pending &= set(only)
+        if not pending:
+            return plan
+        result["action"] = "restore"
+        result["boundary"] = None
+        pools_sizes = _open_cluster(plan, progress)
+        if pools_sizes is None:
+            return plan
+        _plan_pools(plan, *pools_sizes, progress, only=pending)
         return plan
 
+    kind, when, stamp = due
     result["action"] = kind
     plan.update(stamp=stamp, kind=kind, when=when)
-    try:
-        cluster = cluster_for_resource(cluster_resource)
-        cluster_json = cluster.get() or {}
-    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
-        result["errors"].append(f"{cluster_name}: could not read the cluster: {err}")
+    pools_sizes = _open_cluster(plan, progress)
+    if pools_sizes is None:
         return plan
-    plan.update(gke=cluster, cluster_json=cluster_json)
-    status = str(cluster_json.get("status") or "")
-    if status in CLUSTER_BUSY_STATUSES:
-        result["errors"].append(f"{cluster_name} is {status}; node pools cannot be changed now, retried on the "
-                                "next run")
-        return plan
-    if (cluster_json.get("autoscaling") or {}).get("enableNodeAutoprovisioning"):
+    if (plan["cluster_json"].get("autoscaling") or {}).get("enableNodeAutoprovisioning"):
         result["errors"].append(
-            f"{cluster_name}: the power schedule does not support clusters with node auto-provisioning, which "
-            "would create new node pools after a scale to zero; no node pools were changed")
+            f"{result['cluster']}: the power schedule does not support clusters with node auto-provisioning, "
+            "which would create new node pools after a scale to zero; no node pools were changed")
         return plan
-    try:
-        pools = cluster.list_pools()
-        sizes = cluster.pool_sizes(pools)
-    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
-        result["errors"].append(f"{cluster_name}: could not list node pools: {err}")
-        return plan
-
-    names = {p.get("name") for p in pools}
-    # Entries for pools that no longer exist are dropped.
-    plan["saved"] = {k: v for k, v in schedule_holds(cluster_resource).items() if k in names}
-
-    for pool in pools:
-        name = pool.get("name")
-        item = {"name": name, "op": None, "ran": False, "done": False}
-        plan["work"].append(item)
-        if str(pool.get("status") or "") not in POOL_SETTLED_STATUSES:
-            continue
-        try:
-            total = sizes.get(name)
-            step = next_step(kind, pool, total, plan["saved"].get(name),
-                             pool_zones(pool, cluster_json))
-            if step is not None:
-                _begin_step(plan, item, pool, total, step, progress)
-        except Exception as err:  # noqa: BLE001 - one node pool must not stop the others
-            result["errors"].append(f"{cluster_name}/{name}: {err}")
-            item["done"] = True
+    _plan_pools(plan, *pools_sizes, progress)
     return plan
 
 
 def _finish_pool(plan, item, pool_json, total):
     """A pool is where the boundary wants it: record it as changed or skipped and refresh its sub-resource."""
     name, result = item["name"], plan["result"]
-    if plan["kind"] == "on":
+    if _item_kind(plan, item) == "on":
         _update_saved(plan, name, None)
     upsert_pool_sub_resource(plan["resource"], pool_json, plan["cluster_json"], total)
     (result["changed"] if item["ran"] else result["skipped"]).append(name)
@@ -478,7 +587,7 @@ def _advance(plan, item, progress):
     total = cluster.pool_sizes([pool]).get(name)
     # The saved entry is read again: Scale GKE Node Pool may have released it since the run began.
     entry = schedule_holds(plan["resource"]).get(name)
-    step = next_step(plan["kind"], pool, total, entry, pool_zones(pool, plan["cluster_json"]))
+    step = next_step(_item_kind(plan, item), pool, total, entry, pool_zones(pool, plan["cluster_json"]))
     if step is None:
         _finish_pool(plan, item, pool, total)
         return
@@ -495,14 +604,16 @@ def finish_power_schedules(
     flight, re-reads the pool and its size and issues what is still needed, so
     every decision comes from the live pool plus its saved entry and the next
     run simply continues an unfinished transition. A failed operation or
-    refusal is an error for that pool; a busy refusal is retried. Pools
+    refusal is an error for that pool; a busy refusal is retried. Plans with
+    action "restore" (always_on pools held at zero) are never stamped. Pools
     still unfinished at the deadline are listed under "waiting" (checked on
     the next run) and become errors only when the next run, 15 minutes later,
     would fall outside max_age. A cluster is stamped as applied only when it
     has no errors and nothing waiting.
     https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.operations/get
-    Returns the per-cluster result dicts: {"cluster", "action", "boundary",
-    "changed", "skipped", "waiting", "errors"}.
+    Returns the per-cluster result dicts: {"cluster", "action" ("on", "off",
+    "restore" or "none"), "boundary", "changed", "skipped", "waiting",
+    "kept_on" (always_on pools an off left running), "errors"}.
     """
     progress = progress or set_progress
     started = time.time()
@@ -532,7 +643,7 @@ def finish_power_schedules(
             # The next run is 15 minutes after this one started.
             next_run = plan["now"] + elapsed + timedelta(seconds=900)
             text = f"{result['cluster']}/{item['name']} is still scaling, will be checked on the next run"
-            if next_run - plan["when"] > max_age:
+            if plan["when"] is not None and next_run - plan["when"] > max_age:
                 result["errors"].append(text + ", but its 60-minute window closes first")
             else:
                 result["waiting"].append(item["name"])
@@ -565,8 +676,9 @@ def apply_power_schedule(
     """
     Both phases for one cluster (start_power_schedule, then
     finish_power_schedules with a `timeout` second deadline); returns its
-    result dict {"cluster", "action", "boundary", "changed", "skipped",
-    "waiting", "errors"}, action "none" when nothing was due. The recurring
+    result dict {"cluster", "action" ("on", "off", "restore" or "none"),
+    "boundary", "changed", "skipped", "waiting", "kept_on", "errors"}, action
+    "none" when nothing was due. The recurring
     job runs the phases itself so every cluster shares one wait.
     """
     plan = start_power_schedule(cluster_resource, now_utc, progress, max_age)
@@ -579,7 +691,8 @@ def power_schedule_status(cluster_resource, now_utc=None):
     has_schedule, timezone, state, last_applied, next_action, next_time_utc
     (ISO UTC), saved_sizes ({node pool: {"node_count", "total",
     "autoscaling"}}), held_pools (sorted names in saved_sizes), held ({pool:
-    text such as "2 node(s) per zone"}), engine_enabled (True or False for
+    text such as "2 node(s) per zone"}), always_on_pools (sorted names of the
+    pools whose policy is always_on), engine_enabled (True or False for
     whether the RECURRING_JOB_NAME recurring job exists and is enabled; None
     when that lookup itself failed).
     """
@@ -593,6 +706,7 @@ def power_schedule_status(cluster_resource, now_utc=None):
         "saved_sizes": {},
         "held_pools": [],
         "held": {},
+        "always_on_pools": [],
         "engine_enabled": None,
     }
     try:
@@ -607,6 +721,7 @@ def power_schedule_status(cluster_resource, now_utc=None):
         status["saved_sizes"] = holds
         status["held_pools"] = sorted(holds)
         status["held"] = {name: describe_hold(entry) for name, entry in holds.items()}
+        status["always_on_pools"] = sorted(always_on_pools(cluster_resource))
         if tz_name:
             upcoming = next_boundary_from_times(on_times, off_times, tz_name, now_utc)
             if upcoming:

@@ -16,6 +16,7 @@ Creates an AKS cluster in an Azure environment the ordering group can use. The c
 | Day-2 action | RSA-wxd1o7s8 | Add AKS Node Pool (hook OHK-b7poza8x) |
 | Day-2 action | RSA-v9717mtc | List AKS Node Pools (hook OHK-0fp008gh) |
 | Day-2 action | RSA-ehxck39g | Scale AKS Node Pool (hook OHK-80c4ibdb) |
+| Day-2 action | RSA-zt8khwrw | Set AKS Node Pool Power Schedule Policy (hook OHK-tz1cb4ix) |
 | Day-2 action | RSA-wsre115s | Upgrade AKS Node Pool (hook OHK-t0j1w09c) |
 | Day-2 action | RSA-j4f98ti1 | Delete AKS Node Pool (hook OHK-czexzrl1) |
 | Day-2 action | RSA-gp2aywcz | Upgrade AKS Version (hook OHK-ojf2vvq1) |
@@ -76,6 +77,8 @@ Not installed, because they are paid or opt-in: Container Insights and managed P
 
 ## Power schedule
 Set the schedule on the order form's optional Power Schedule, or afterwards on the cluster's Power Schedule tab (CloudBolt's power schedule: on and off times in one time zone). An ordered schedule is saved on the new cluster as its own power schedule; if the order finishes within 60 minutes after a scheduled off time, the cluster stops on the next run. The recurring job Stop and Start AKS Clusters on Power Schedule runs every 15 minutes: at a scheduled off it stops the cluster, at the next scheduled on it starts it. A change is applied only when its scheduled time passed within the last 60 minutes, so a schedule saved after the off time waits for the next one. A cluster started by hand during off hours stays up until the next scheduled off; one stopped by hand is started at the next scheduled on. Start or Stop AKS Cluster does it on demand.
+
+A node pool can be set to Always on with Set AKS Node Pool Power Schedule Policy, or when it is added. When at least one User pool is always on, a scheduled off keeps the cluster running and stops only the User pools that follow the schedule; the next on starts them. System pools cannot be stopped and stay up in that mode, and an always-on System pool does not switch to it by itself, so on AKS keeping something up needs an always-on User pool (and the System pool then stays up with it). A pool made always on while the schedule has it stopped starts at once when the cluster runs; while the whole cluster is stopped the change applies at the next scheduled off. A cluster with node auto-provisioning cannot stop node pools.
 
 While a cluster is stopped, AKS takes only start and delete on it: the day-2 actions that change the cluster refuse and say so, the Kubernetes API (the Workloads tab, namespace workloads, StormForge) cannot be reached, and nothing in it runs. Node pool counts keep their last known values, and the sizes saved before the stop show what the cluster returns with.
 

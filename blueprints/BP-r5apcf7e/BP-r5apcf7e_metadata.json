@@ -188,6 +188,13 @@
         },
         {
             "dependencies": {
+                "resource_action": "resource_actions/RSA-705mxs03"
+            },
+            "enabled": true,
+            "label": "Set AWS EKS Nodegroup Power Schedule Policy"
+        },
+        {
+            "dependencies": {
                 "resource_action": "resource_actions/RSA-xdlxetyc"
             },
             "enabled": true,

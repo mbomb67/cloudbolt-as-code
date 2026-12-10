@@ -137,6 +137,25 @@
             "show-on-servers": false,
             "type": "STR",
             "value-pattern-string": null
+        },
+        {
+            "allow-multiple": false,
+            "available-all-servers": false,
+            "description": "Follow cluster schedule lets the cluster's power schedule stop the pool in off hours; Always on keeps a User pool running.",
+            "field-dependency-controlling-set": [],
+            "field-dependency-dependent-set": [],
+            "global-options": [],
+            "hide-if-default-value": false,
+            "id": "CF-bon2bxer",
+            "label": "Power Schedule Policy",
+            "name": "aks_new_pool_policy",
+            "placeholder": null,
+            "relevant-osfamilies": [],
+            "required": false,
+            "show-as-attribute": false,
+            "show-on-servers": false,
+            "type": "STR",
+            "value-pattern-string": null
         }
     ],
     "allow_scheduling": false,

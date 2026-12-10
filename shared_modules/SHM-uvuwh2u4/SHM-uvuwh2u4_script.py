@@ -55,6 +55,70 @@ def weekly_hours_on(on_times, off_times):
     return minutes / 60.0
 
 
+POOL_POLICY_FIELD = "k8s_pool_schedule_policy"
+POLICY_FOLLOW = "follow"
+POLICY_ALWAYS_ON = "always_on"
+POOL_POLICY_LABELS = {
+    POLICY_FOLLOW: "Follow cluster schedule",
+    POLICY_ALWAYS_ON: "Always on",
+}
+POOL_POLICY_OPTIONS = [(value, label) for value, label in POOL_POLICY_LABELS.items()]
+
+
+def ensure_pool_policy_field():
+    """Create the node pool policy parameter on first use; visible, not an order input."""
+    from infrastructure.models import CustomField
+
+    field, _ = CustomField.objects.get_or_create(
+        name=POOL_POLICY_FIELD,
+        defaults={
+            "label": "Power schedule policy",
+            "type": "STR",
+            "description": (
+                "Whether the cluster's power schedule scales this node group or node "
+                "pool down in off hours (follow) or leaves it running (always_on)."
+            ),
+            "required": False,
+            "show_as_attribute": True,
+            "show_on_servers": False,
+        },
+    )
+    return field
+
+
+def normalize_pool_policy(value):
+    """A stored or submitted policy as one of the POLICY_ values; anything unknown follows."""
+    text = str(value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return POLICY_ALWAYS_ON if text == POLICY_ALWAYS_ON else POLICY_FOLLOW
+
+
+def pool_policy(pool_resource):
+    """
+    The power schedule policy of a node group or node pool sub-resource. A
+    missing sub-resource or value follows the cluster schedule, so a new pool
+    is scheduled until someone opts it out.
+    """
+    if pool_resource is None:
+        return POLICY_FOLLOW
+    try:
+        cfv = pool_resource.attributes.filter(field__name=POOL_POLICY_FIELD).first()
+    except Exception:  # noqa: BLE001 - an unreadable value follows the cluster
+        return POLICY_FOLLOW
+    return normalize_pool_policy(getattr(cfv, "value", None) if cfv else None)
+
+
+def set_pool_policy(pool_resource, policy):
+    """Store the policy on the sub-resource and return the normalized value."""
+    policy = normalize_pool_policy(policy)
+    ensure_pool_policy_field()
+    pool_resource.set_value_for_custom_field(POOL_POLICY_FIELD, policy)
+    return policy
+
+
+def pool_policy_label(policy):
+    return POOL_POLICY_LABELS[normalize_pool_policy(policy)]
+
+
 def _flatten(by_day):
     """{day: [(hour, slot), ...]} as [(day, hour, slot), ...] ordered by day, hour, slot."""
     return sorted((int(d), h, s) for d, pairs in by_day.items() for h, s in pairs)

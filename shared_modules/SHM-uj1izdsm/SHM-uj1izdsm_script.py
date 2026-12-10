@@ -29,6 +29,13 @@ both create a node group the same way:
       to zero at the scheduled off and return to their saved sizes at the
       scheduled on. The recurring job Scale AWS EKS Node Groups on Power
       Schedule (RECURRING_JOB_NAME) calls apply_power_schedule.
+  nodegroup_policy / nodegroup_policies / restore_held_nodegroups
+      A node group's power schedule policy lives on its eks_nodegroup
+      sub-resource (cluster_power_schedule, SHM-uvuwh2u4): "follow" (also when
+      unset) is scaled by the schedule, "always_on" never is. A node group the
+      schedule holds at zero that is switched to always on is restored from its
+      saved size on the next job run, or at once by restore_held_nodegroups
+      (Set AWS EKS Nodegroup Power Schedule Policy).
   node_hourly_price / savings_report
       What the power schedule saves: every off window of every node group is
       recorded in the cluster's eks_schedule_savings parameter with the hourly
@@ -59,6 +66,7 @@ from botocore.exceptions import ClientError
 from common.methods import set_progress
 from infrastructure.models import CustomField, Environment
 from resources.models import Resource, ResourceType
+from shared_modules import cluster_power_schedule
 from utilities.logger import ThreadLogger
 
 logger = ThreadLogger(__name__)
@@ -214,8 +222,11 @@ def get_or_create_resource_type():
     return rt
 
 
-def create_nodegroup_subresource(resource, nodegroup, owner):
-    """Record the node group as a sub-resource of the cluster."""
+def create_nodegroup_subresource(resource, nodegroup, owner, policy=None):
+    """
+    Record the node group as a sub-resource of the cluster, with its power
+    schedule policy (follow unless given).
+    """
     res = Resource.objects.create(
         group=resource.group,
         parent_resource=resource,
@@ -236,6 +247,12 @@ def create_nodegroup_subresource(resource, nodegroup, owner):
     res.eks_nodegroup_node_max_size = nodegroup["scalingConfig"]["maxSize"]
     res.eks_nodegroup_desired_size = nodegroup["scalingConfig"]["desiredSize"]
     res.save()
+    try:
+        cluster_power_schedule.set_pool_policy(
+            res, policy or cluster_power_schedule.POLICY_FOLLOW
+        )
+    except Exception as err:  # noqa: BLE001 - an unset policy follows the schedule
+        logger.warning(f"Could not store the power schedule policy on {res}: {err}")
     logger.info(f"Sub Resource {res} created successfully.")
     return res
 
@@ -441,8 +458,13 @@ def add_nodegroup(
     min_size,
     max_size,
     desired_size,
+    power_schedule_policy=None,
 ):
-    """Create a managed node group on the cluster resource and return it."""
+    """
+    Create a managed node group on the cluster resource and return it.
+    power_schedule_policy is "follow" (the default) or "always_on": whether the
+    cluster's power schedule scales the node group down in off hours.
+    """
     nodegroup_name = str(nodegroup_name or "").strip()
     instance_type = str(instance_type or "").strip()
     if not nodegroup_name:
@@ -498,7 +520,12 @@ def add_nodegroup(
         },
         role_created,
     )
-    create_nodegroup_subresource(resource, nodegroup, job.owner if job else resource.owner)
+    create_nodegroup_subresource(
+        resource,
+        nodegroup,
+        job.owner if job else resource.owner,
+        cluster_power_schedule.normalize_pool_policy(power_schedule_policy),
+    )
     set_progress(f"Node group {nodegroup_name} is ACTIVE with {desired_size} node(s)")
     return nodegroup
 
@@ -557,16 +584,44 @@ def list_nodegroups(client, cluster):
     return sorted(names)
 
 
-def refresh_nodegroup_subresource(cluster_resource, nodegroup_name, nodegroup, progress=None):
-    """Copy the node group's scaling and status onto its eks_nodegroup sub-resource, when one exists."""
-    progress = progress or set_progress
-    scaling = nodegroup.get("scalingConfig", {})
-    sub_resource = Resource.objects.filter(
+def nodegroup_subresource(cluster_resource, nodegroup_name):
+    """The cluster's ACTIVE eks_nodegroup sub-resource with this node group's name, or None."""
+    return Resource.objects.filter(
         parent_resource=cluster_resource,
         resource_type__name=NODEGROUP_RESOURCE_TYPE,
         name=nodegroup_name,
         lifecycle="ACTIVE",
     ).first()
+
+
+def nodegroup_policy(cluster_resource, nodegroup_name):
+    """
+    The node group's power schedule policy, POLICY_FOLLOW or POLICY_ALWAYS_ON
+    (cluster_power_schedule). A node group without a sub-resource or value
+    follows the cluster's schedule.
+    """
+    return cluster_power_schedule.pool_policy(
+        nodegroup_subresource(cluster_resource, nodegroup_name)
+    )
+
+
+def nodegroup_policies(cluster_resource):
+    """{node group name: policy} for the cluster's ACTIVE eks_nodegroup sub-resources, from the database only."""
+    return {
+        sub.name: cluster_power_schedule.pool_policy(sub)
+        for sub in Resource.objects.filter(
+            parent_resource=cluster_resource,
+            resource_type__name=NODEGROUP_RESOURCE_TYPE,
+            lifecycle="ACTIVE",
+        ).order_by("name")
+    }
+
+
+def refresh_nodegroup_subresource(cluster_resource, nodegroup_name, nodegroup, progress=None):
+    """Copy the node group's scaling and status onto its eks_nodegroup sub-resource, when one exists."""
+    progress = progress or set_progress
+    scaling = nodegroup.get("scalingConfig", {})
+    sub_resource = nodegroup_subresource(cluster_resource, nodegroup_name)
     if sub_resource is None:
         progress(
             f"No eks_nodegroup sub-resource is named {nodegroup_name}; run "
@@ -1172,6 +1227,7 @@ def current_baseline(cluster_resource):
     """
     {node group: {"nodes", "type", "rate", "source"}} of what runs now, read
     from AWS and priced, for a cluster the schedule has not turned off yet.
+    Node groups set to always on are left out: the schedule never stops them.
     Kept in CloudBolt's cache for an hour. Raises when AWS cannot be read.
     """
     from django.core.cache import cache
@@ -1193,6 +1249,8 @@ def current_baseline(cluster_resource):
     for name in list_nodegroups(client, cluster):
         nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)["nodegroup"]
         nodes = int(nodegroup.get("scalingConfig", {}).get("desiredSize") or 0)
+        if nodegroup_policy(cluster_resource, name) == cluster_power_schedule.POLICY_ALWAYS_ON:
+            continue
         if nodes > 0:
             groups[name] = dict(price_nodegroup(rh, region, nodegroup, overrides), nodes=nodes)
     try:
@@ -1318,7 +1376,39 @@ def _blank_result(cluster, action="none", boundary=None):
         "skipped": [],
         "waiting": [],
         "errors": [],
+        "kept_on": [],
     }
+
+
+def _new_plan(cluster_resource, now_utc):
+    """An empty plan for finish_power_schedules; its result has action "none"."""
+    return {
+        "resource": cluster_resource,
+        "result": _blank_result(cluster_name(cluster_resource)),
+        "pending": [],
+        "client": None,
+        "saved": {},
+        "names": [],
+        "prepare_failed": False,
+        "stamp": None,
+        "kind": None,
+        "when": None,
+        "now": now_utc,
+        "book": None,
+    }
+
+
+def _plan_book(plan):
+    """The plan's savings ledger, opened on first use."""
+    if plan["book"] is None:
+        plan["book"] = _SavingsBook(plan["resource"])
+    return plan["book"]
+
+
+def _save_book(plan):
+    """Write the plan's savings ledger when one was opened and changed."""
+    if plan.get("book") is not None:
+        plan["book"].save(plan["now"])
 
 
 def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE):
@@ -1334,55 +1424,64 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
     maxSize unchanged. "on": a node group with saved sizes at desired 0 is set
     back to them (desired capped at maxSize); one with saved sizes already
     above 0 is done and its saved entry is cleared; one without saved sizes is
-    left alone.
+    left alone. A node group whose power schedule policy is always_on is
+    never scaled down at an "off": it is listed in result["kept_on"], gets no
+    saved entry, and the line naming it goes to the job log.
+    Independently of any transition, every call first restores each node group
+    that has a saved entry, is at desired 0 and is now always on (see
+    _start_restores), so a policy change made while the schedule held it takes
+    effect on the next run; result["action"] is "restore" when that is all
+    that happened.
     https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
 
     Each node group's off window is recorded in the savings ledger as the
     changes are seen (plan["book"]); that bookkeeping never fails a change.
     """
     progress = progress or set_progress
-    cluster = cluster_name(cluster_resource)
-    result = _blank_result(cluster)
-    plan = {
-        "resource": cluster_resource,
-        "result": result,
-        "pending": [],
-        "client": None,
-        "saved": {},
-        "stamp": None,
-        "kind": None,
-        "when": None,
-        "now": now_utc,
-        "book": None,
-    }
+    plan = _new_plan(cluster_resource, now_utc)
+    result = plan["result"]
+    cluster = result["cluster"]
     found = schedule_boundary(cluster_resource, now_utc)
-    if found is None:
-        return plan
-    kind, when = found
-    stamp = _iso(when)
-    result["boundary"] = stamp
-    if now_utc - when > max_age:
-        return plan
-    if cluster_resource.get_cf_values_as_dict().get(SCHEDULE_LAST_APPLIED_FIELD) == stamp:
-        return plan
+    due = False
+    kind = None
+    if found is not None:
+        kind, when = found
+        stamp = _iso(when)
+        result["boundary"] = stamp
+        due = now_utc - when <= max_age and (
+            cluster_resource.get_cf_values_as_dict().get(SCHEDULE_LAST_APPLIED_FIELD) != stamp
+        )
+        if due:
+            result["action"] = kind
+            plan.update(stamp=stamp, kind=kind, when=when)
 
-    result["action"] = kind
-    plan.update(stamp=stamp, kind=kind, when=when)
+    # On every pass, whether or not a transition is due: a node group that was
+    # held at zero and is now always on is restored at once.
     try:
-        client = get_eks_client(cluster_resource)
-        names = list_nodegroups(client, cluster)
-    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
-        result["errors"].append(f"{cluster}: could not list node groups: {err}")
+        restored = _start_restores(plan, progress=progress)
+    except Exception as err:  # noqa: BLE001 - must not skip a due off or on
+        restored = set()
+        result["errors"].append(f"{cluster}: could not restore always-on node groups: {err}")
+    if result["action"] == "none" and (plan["pending"] or result["errors"]):
+        result["action"] = "restore"
+    if not due:
+        _save_book(plan)
         return plan
-    plan["client"] = client
-    saved = {k: v for k, v in _saved_sizes(cluster_resource).items() if k in names}
-    plan["saved"] = saved
-    book = _SavingsBook(cluster_resource)
-    plan["book"] = book
-    book.keep_only(names)
+    if not _prepare_plan(plan):
+        _save_book(plan)
+        return plan
+    client = plan["client"]
+    saved = plan["saved"]
+    book = _plan_book(plan)
+    book.keep_only(plan["names"])
 
-    for name in names:
+    for name in plan["names"]:
+        if name in restored:
+            continue
         try:
+            if kind == "off" and nodegroup_policy(cluster_resource, name) == cluster_power_schedule.POLICY_ALWAYS_ON:
+                result["kept_on"].append(name)
+                continue
             nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)["nodegroup"]
             scaling = nodegroup.get("scalingConfig", {})
             minimum = int(scaling.get("minSize") or 0)
@@ -1416,12 +1515,7 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
                     book.not_held(name)
                     result["skipped"].append(name)
                     continue
-                want = min(int(memo["desired"]), maximum)
-                target = {
-                    "minSize": min(int(memo["min"]), want),
-                    "maxSize": maximum,
-                    "desiredSize": want,
-                }
+                target = _restore_target(memo, maximum)
             progress(f"Scaling node group {name} on {cluster} to {target['desiredSize']} node(s)")
             update = client.update_nodegroup_config(
                 clusterName=cluster, nodegroupName=name, scalingConfig=target
@@ -1435,8 +1529,116 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
             result["errors"].append(f"{cluster}/{name} {note}: {err}")
         except Exception as err:  # noqa: BLE001 - one node group must not stop the others
             result["errors"].append(f"{cluster}/{name}: {err}")
-    book.save(now_utc)
+    if result["kept_on"]:
+        progress(
+            f"Node group(s) {', '.join(result['kept_on'])} on {cluster} stay on in off hours "
+            "(power schedule policy: always on)"
+        )
+    _save_book(plan)
     return plan
+
+
+def _restore_target(memo, maximum):
+    """The scalingConfig that puts a node group back to its saved sizes, desired capped at maxSize."""
+    want = min(int(memo["desired"]), maximum)
+    return {"minSize": min(int(memo["min"]), want), "maxSize": maximum, "desiredSize": want}
+
+
+def _prepare_plan(plan):
+    """
+    List the cluster's node groups once for a plan and set plan["client"],
+    plan["names"] and plan["saved"] (the saved sizes of node groups AWS still
+    has). Returns False, with the error recorded once, when that fails.
+    """
+    if plan["client"] is not None:
+        return True
+    if plan["prepare_failed"]:
+        return False
+    cluster = plan["result"]["cluster"]
+    try:
+        client = get_eks_client(plan["resource"])
+        names = list_nodegroups(client, cluster)
+    except Exception as err:  # noqa: BLE001 - reported, retried on the next run
+        plan["prepare_failed"] = True
+        plan["result"]["errors"].append(f"{cluster}: could not list node groups: {err}")
+        return False
+    plan["client"] = client
+    plan["names"] = names
+    plan["saved"] = {k: v for k, v in _saved_sizes(plan["resource"]).items() if k in names}
+    return True
+
+
+def _start_restores(plan, only=None, progress=None):
+    """
+    Restore the node groups the power schedule holds at zero (they have a saved
+    size) that are now set to always on, or only those named in `only`: each
+    one at desired 0 gets UpdateNodegroupConfig back to its saved sizes and is
+    added to plan["pending"] marked "restore"; one already above 0 just has its
+    saved entry dropped. Costs no AWS call when no saved size is on an always-on
+    node group. Returns the set of node group names handled.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
+    """
+    progress = progress or set_progress
+    cluster_resource, result = plan["resource"], plan["result"]
+    cluster = result["cluster"]
+    held = [
+        name
+        for name in _saved_sizes(cluster_resource)
+        if (only is None or name in only)
+        and nodegroup_policy(cluster_resource, name) == cluster_power_schedule.POLICY_ALWAYS_ON
+    ]
+    handled = set()
+    if not held or not _prepare_plan(plan):
+        return handled
+    client = plan["client"]
+    for name in sorted(held):
+        if name not in plan["names"]:
+            continue
+        handled.add(name)
+        try:
+            nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)["nodegroup"]
+            scaling = nodegroup.get("scalingConfig", {})
+            maximum = int(scaling.get("maxSize") or 1)
+            desired = int(scaling.get("desiredSize") or 0)
+            if desired > 0:
+                plan["saved"].pop(name, None)
+                _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"])})
+                _plan_book(plan).not_held(name)
+                continue
+            target = _restore_target(plan["saved"][name], maximum)
+            progress(
+                f"Node group {name} on {cluster} is set to stay on: restoring it to "
+                f"{target['desiredSize']} node(s)"
+            )
+            update = client.update_nodegroup_config(
+                clusterName=cluster, nodegroupName=name, scalingConfig=target
+            )["update"]
+            plan["pending"].append({"name": name, "update": update, "restore": True})
+            _plan_book(plan).restoring(name, plan["now"])
+        except ClientError as err:
+            code = err.response.get("Error", {}).get("Code", "")
+            note = "has an update in progress" if code == "ResourceInUseException" else "was refused"
+            result["errors"].append(f"{cluster}/{name} {note}: {err}")
+        except Exception as err:  # noqa: BLE001 - one node group must not stop the others
+            result["errors"].append(f"{cluster}/{name}: {err}")
+    return handled
+
+
+def restore_held_nodegroups(cluster_resource, names=None, progress=None, timeout=900):
+    """
+    Restore, now, the node groups the power schedule holds at zero that are set
+    to always on (only `names` when given), waiting up to `timeout` seconds for
+    AWS. The recurring job does the same on every run; this is for a policy
+    change that should not wait for it. Returns the result dict {"cluster",
+    "action", "boundary", "changed", "skipped", "waiting", "errors", "kept_on"}:
+    "changed" lists the node groups restored, and is empty with no errors when
+    nothing was held.
+    """
+    plan = _new_plan(cluster_resource, datetime.now(timezone.utc))
+    _start_restores(plan, only=set(names) if names else None, progress=progress)
+    if plan["pending"]:
+        plan["result"]["action"] = "restore"
+    return finish_power_schedules([plan], timeout, progress)[0]
 
 
 def finish_power_schedules(
@@ -1446,7 +1648,7 @@ def finish_power_schedules(
     Phase two for every plan from start_power_schedule: one poll loop over all
     issued updates (DescribeUpdate) with a single deadline of `timeout`
     seconds for the whole run. Completed updates refresh the node group
-    sub-resource (and, for "on", clear its saved sizes). A cluster is stamped
+    sub-resource (and, for "on" or a restore, clear its saved sizes). A cluster is stamped
     as applied only when none of its node groups failed or is still scaling.
     Each plan's savings ledger is written last.
     A failure is an error; an update still running at the deadline is listed
@@ -1454,7 +1656,7 @@ def finish_power_schedules(
     the next run, 15 minutes later, would fall outside max_age.
     https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeUpdate.html
     Returns the per-cluster result dicts: {"cluster", "action", "boundary",
-    "changed", "skipped", "waiting", "errors"}.
+    "changed", "skipped", "waiting", "errors", "kept_on"}.
     """
     progress = progress or set_progress
     started = time.time()
@@ -1490,7 +1692,7 @@ def finish_power_schedules(
                 )["nodegroup"]
                 refresh_nodegroup_subresource(plan["resource"], name, nodegroup, progress)
                 book = plan.get("book")
-                if plan["kind"] == "on":
+                if plan["kind"] == "on" or item.get("restore"):
                     plan["saved"].pop(name, None)
                     _store(plan["resource"], **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"])})
                     if book is not None:
@@ -1519,7 +1721,7 @@ def finish_power_schedules(
         # The next run is 15 minutes after this one started.
         next_run = plan["now"] + elapsed + timedelta(seconds=900)
         text = f"{result['cluster']}/{item['name']} is still scaling, will be checked on the next run"
-        if next_run - plan["when"] > max_age:
+        if plan["when"] is not None and next_run - plan["when"] > max_age:
             result["errors"].append(text + ", but its 60-minute window closes first")
         else:
             result["waiting"].append(item["name"])
@@ -1550,7 +1752,7 @@ def apply_power_schedule(
     Both phases for one cluster (start_power_schedule, then
     finish_power_schedules with a `timeout` second deadline); returns its
     result dict {"cluster", "action", "boundary", "changed", "skipped",
-    "waiting", "errors"}, action "none" when nothing was due. The recurring
+    "waiting", "errors", "kept_on"}, action "none" when nothing was due. The recurring
     job runs the phases itself so every cluster shares one wait.
     """
     plan = start_power_schedule(cluster_resource, now_utc, progress, max_age)

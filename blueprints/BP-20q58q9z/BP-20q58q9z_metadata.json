@@ -128,6 +128,13 @@
         },
         {
             "dependencies": {
+                "resource_action": "resource_actions/RSA-zt8khwrw"
+            },
+            "enabled": true,
+            "label": "Set AKS Node Pool Power Schedule Policy"
+        },
+        {
+            "dependencies": {
                 "resource_action": "resource_actions/RSA-wsre115s"
             },
             "enabled": true,

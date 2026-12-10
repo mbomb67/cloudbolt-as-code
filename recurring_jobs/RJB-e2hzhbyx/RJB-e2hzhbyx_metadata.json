@@ -5,7 +5,7 @@
     "dependencies": {
         "hook": "plugins/OHK-k5dwomc6"
     },
-    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule.",
+    "description": "Scales GKE node pools to zero and back at the on and off times of each cluster's power schedule, except pools set to always on.",
     "enabled": true,
     "id": "RJB-e2hzhbyx",
     "last_run": null,

@@ -190,6 +190,25 @@
             "show-on-servers": false,
             "type": "STR",
             "value-pattern-string": null
+        },
+        {
+            "allow-multiple": false,
+            "available-all-servers": false,
+            "description": "Whether the cluster's power schedule scales this node group to zero in off hours (Follow cluster schedule, the default) or leaves it running (Always on).",
+            "field-dependency-controlling-set": [],
+            "field-dependency-dependent-set": [],
+            "global-options": [],
+            "hide-if-default-value": false,
+            "id": "CF-jzcj4a2j",
+            "label": "Power Schedule Policy",
+            "name": "power_schedule_policy",
+            "placeholder": null,
+            "relevant-osfamilies": [],
+            "required": false,
+            "show-as-attribute": false,
+            "show-on-servers": false,
+            "type": "STR",
+            "value-pattern-string": null
         }
     ],
     "allow_scheduling": false,

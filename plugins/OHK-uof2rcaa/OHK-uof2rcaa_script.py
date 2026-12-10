@@ -44,6 +44,7 @@ from shared_modules.azure_aks import (
     ensure_orchestrator,
     node_pool_resource_type,
     parse_resource_id,
+    pool_is_stopped,
     pool_sub_resources,
     pool_values,
     resource_gone,
@@ -178,7 +179,9 @@ def cluster_dict(item, rh, arm, resource):
 def pool_dict(pool, cluster_resource, record):
     """The values the sync sets on a node pool's AKS Node Pool sub-resource,
     creating it under the cluster's resource when ``record`` is None."""
-    values = pool_values(pool)
+    # A stopped pool keeps its recorded counts, and the discovery sync only sets the keys
+    # returned, so the power schedule policy on the record is never touched.
+    values = pool_values(pool, keep_counts=pool_is_stopped(pool))
     values.update({
         "name": pool.get("name"),
         "resource_type": node_pool_resource_type(),

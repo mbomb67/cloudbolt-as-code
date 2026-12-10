@@ -35,7 +35,10 @@ extension. It has four parts:
    EKS default add-ons), and the power schedule engine
    (``scheduled_clusters``, ``start_power_schedule``,
    ``finish_power_schedules``, ``power_schedule_status``) that the recurring
-   job Stop and Start AKS Clusters on Power Schedule runs.
+   job Stop and Start AKS Clusters on Power Schedule runs. Each node pool has a
+   power schedule policy (follow or always_on, ``cluster_power_schedule``): when
+   a User pool is always on, a scheduled off stops only the User pools that
+   follow (``schedule_off_plan``) and keeps the cluster running.
 
 The Kubernetes Cluster resource type is shared with the AWS EKS blueprint;
 an AKS cluster is told apart by its ``aks_cluster_name`` value.
@@ -63,6 +66,7 @@ from zoneinfo import ZoneInfo
 from common.methods import set_progress
 from infrastructure.models import CustomField, Environment
 from resources.models import Resource, ResourceType
+from shared_modules import cluster_power_schedule
 from utilities.helpers import get_ssl_verification
 from utilities.logger import ThreadLogger
 
@@ -139,6 +143,7 @@ POWER_RUNNING = "Running"
 POWER_STOPPED = "Stopped"
 # Plugin names of the two day-2 actions this module's messages point to.
 POWER_ACTION_NAME = "Start or Stop AKS Cluster"
+POOL_POLICY_ACTION_NAME = "Set AKS Node Pool Power Schedule Policy"
 BASELINE_ACTION_NAME = "Apply AKS Cluster Baseline"
 
 
@@ -615,6 +620,42 @@ class AKSCluster:
         resp = self.arm.call("POST", f"{self.pools_path(pool)}/upgradeNodeImageVersion",
                              ok=(200, 202), what=label)
         self.arm.wait(resp, what=label)
+        return self.get_pool(pool)
+
+    def request_pool_power(self, pool, code, saved=None):
+        """PUT agentPools/{pool} with properties.powerState.code Stopped or Running, without waiting.
+
+        A node pool is stopped or started by setting powerState on the pool,
+        the way az aks nodepool stop and start do: the pool is read and put
+        back with the new power state. Only a User pool that is Running with
+        provisioningState Succeeded can be stopped; only a Stopped pool can be
+        started; the cluster must be running; a cluster with node
+        auto-provisioning cannot stop pools. ``saved`` is the size remembered
+        before a stop ({"count", "min", "max"}); on a start it restores a count
+        the GET reports as null or 0, since ARM may report no nodes for a
+        stopped pool. Returns the response.
+        https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/create-or-update
+        https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+        """
+        verb = "Stopping" if code == POWER_STOPPED else "Starting"
+        current = self.get_pool(pool)
+        props = dict(current.get("properties") or {})
+        props["powerState"] = {"code": code}
+        if code == POWER_RUNNING and saved and not props.get("count") and saved.get("count"):
+            props["count"] = saved["count"]
+            if props.get("enableAutoScaling"):
+                for key, saved_key in (("minCount", "min"), ("maxCount", "max")):
+                    if saved.get(saved_key) is not None:
+                        props[key] = saved[saved_key]
+        for key in _POOL_READ_ONLY:
+            props.pop(key, None)
+        return self.arm.call("PUT", self.pools_path(pool), body={"properties": props},
+                             ok=(200, 201), what=f"{verb} node pool '{pool}'")
+
+    def set_pool_power(self, pool, code, saved=None):
+        """Stop (code Stopped) or start (code Running) a node pool and wait. Returns the pool."""
+        resp = self.request_pool_power(pool, code, saved=saved)
+        self.arm.wait(resp, what=f"{'Stopping' if code == POWER_STOPPED else 'Starting'} node pool '{pool}'")
         return self.get_pool(pool)
 
     # -- extensions --------------------------------------------------------------
@@ -1585,6 +1626,25 @@ def _saved_sizes(resource):
     return data if isinstance(data, dict) else {}
 
 
+def _size_entry(pool_json):
+    """One pool's saved size: {"count", "min", "max", "mode"}, as AKS reports a running pool."""
+    props = pool_json.get("properties") or {}
+    autoscale = bool(props.get("enableAutoScaling"))
+    return {
+        "count": props.get("count"),
+        "min": props.get("minCount") if autoscale else None,
+        "max": props.get("maxCount") if autoscale else None,
+        "mode": props.get("mode"),
+    }
+
+
+def _forget_sizes(resource):
+    """Drop the saved sizes after a cluster start, keeping the pools the schedule stopped."""
+    kept = {name: entry for name, entry in _saved_sizes(resource).items()
+            if isinstance(entry, dict) and entry.get("stopped")}
+    _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(kept)})
+
+
 def _save_pool_sizes(resource, cluster):
     """Remember each node pool's size just before a stop, from AKS. Best effort.
 
@@ -1598,16 +1658,15 @@ def _save_pool_sizes(resource, cluster):
     except AKSError as exc:
         logger.warning("Could not save the node pool sizes of %s before the stop: %s", cluster.name, exc)
         return
+    previous = _saved_sizes(resource)
     sizes = {}
     for pool in pools:
-        props = pool.get("properties") or {}
-        autoscale = bool(props.get("enableAutoScaling"))
-        sizes[pool.get("name")] = {
-            "count": props.get("count"),
-            "min": props.get("minCount") if autoscale else None,
-            "max": props.get("maxCount") if autoscale else None,
-            "mode": props.get("mode"),
-        }
+        name = pool.get("name")
+        if (previous.get(name) or {}).get("stopped"):
+            # A pool the schedule stopped earlier keeps the size saved then and its marker.
+            sizes[name] = previous[name]
+        else:
+            sizes[name] = _size_entry(pool)
     _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(sizes)})
 
 
@@ -1640,7 +1699,7 @@ def _refresh_after_power_change(resource, cluster, cluster_json, started, progre
     except AKSError as exc:
         progress(f"Node pools were not refreshed: {exc}")
     if started:
-        _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: "{}"})
+        _forget_sizes(resource)
 
 
 def set_cluster_power(resource, cluster, operation, progress=None, timeout=1800):
@@ -1701,7 +1760,7 @@ def set_cluster_power(resource, cluster, operation, progress=None, timeout=1800)
 
     _refresh_after_power_change(resource, cluster, current, not stopping, progress)
     if not stopping and resource.get_cf_values_as_dict().get(SCHEDULE_STATE_FIELD):
-        _store(resource, **{SCHEDULE_STATE_FIELD: "on"})
+        _store(resource, **{SCHEDULE_STATE_FIELD: STATE_POOLS_OFF if pools_stopped_by_schedule(resource) else "on"})
     return current
 
 
@@ -2009,7 +2068,8 @@ SCHEDULE_FIELDS = [
         "Power Schedule State",
         "STR",
         "on when the cluster runs, off when the power schedule stopped it; stopping and starting while "
-        "AKS carries out the change.",
+        "AKS carries out the change; pools_off while the schedule keeps the cluster running with some "
+        "node pools stopped, pools_stopping and pools_starting while it changes them.",
     ),
     (
         SCHEDULE_LAST_APPLIED_FIELD,
@@ -2022,7 +2082,8 @@ SCHEDULE_FIELDS = [
         "Power Schedule Saved Sizes",
         "TXT",
         "Node pool sizes saved just before the power schedule stopped the cluster, as JSON; the cluster "
-        "returns with them at the next scheduled on.",
+        "returns with them at the next scheduled on. A pool the schedule stopped on its own carries "
+        "stopped: true until it is started again.",
     ),
 ]
 
@@ -2079,12 +2140,13 @@ def scheduled_clusters():
 
     The Kubernetes Cluster resource type is shared with EKS and GKE, so only
     resources carrying aks_cluster_name count. A cluster whose schedule was
-    removed while its stop or start was in flight stays in the list until
-    that finishes.
+    removed while its stop or start was in flight, or while node pools are
+    stopped, stays in the list until that finishes.
     """
     base = Resource.objects.filter(resource_type__name=CLUSTER_RESOURCE_TYPE, lifecycle="ACTIVE")
     pending_ids = base.filter(
-        attributes__field__name=SCHEDULE_STATE_FIELD, attributes__str_value__in=("stopping", "starting"),
+        attributes__field__name=SCHEDULE_STATE_FIELD,
+        attributes__str_value__in=("stopping", "starting") + POOL_SCHEDULE_STATES,
     ).values_list("id", flat=True)
     candidates = (
         base.filter(
@@ -2095,7 +2157,326 @@ def scheduled_clusters():
         .distinct()
         .order_by("name")
     )
-    return [r for r in candidates if r.get_cf_values_as_dict().get(AKS_MARKER_FIELD)]
+    found = [r for r in candidates if r.get_cf_values_as_dict().get(AKS_MARKER_FIELD)]
+    # A cluster with a pool the schedule stopped is included even after its schedule was removed.
+    seen = {r.id for r in found}
+    for r in base.filter(attributes__field__name=SCHEDULE_SAVED_SIZES_FIELD).distinct().order_by("name"):
+        if r.id not in seen and r.get_cf_values_as_dict().get(AKS_MARKER_FIELD) and pools_stopped_by_schedule(r):
+            found.append(r)
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: node pools that stay up
+# ---------------------------------------------------------------------------
+# Every AKS Node Pool sub-resource has a power schedule policy (follow or
+# always_on, stored by cluster_power_schedule, SHM-uvuwh2u4). A scheduled off
+# has two modes. When every pool follows, the whole cluster is stopped. When at
+# least one USER pool is always_on, the cluster keeps running and only the User
+# pools that follow are stopped, one at a time; System pools cannot be stopped
+# (AKS refuses) and so always stay up, and a System pool marked always_on is no
+# reason to switch modes. The pools the schedule stopped are remembered in the
+# saved sizes JSON ("stopped": true) so the next on, or a policy change to
+# always_on, starts exactly those.
+# https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+# https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/create-or-update
+
+STATE_POOLS_OFF = "pools_off"
+STATE_POOLS_STOPPING = "pools_stopping"
+STATE_POOLS_STARTING = "pools_starting"
+POOL_SCHEDULE_STATES = (STATE_POOLS_OFF, STATE_POOLS_STOPPING, STATE_POOLS_STARTING)
+POOL_MODE_USER = "User"
+POOL_MODE_SYSTEM = "System"
+POLICY_FOLLOW = cluster_power_schedule.POLICY_FOLLOW
+POLICY_ALWAYS_ON = cluster_power_schedule.POLICY_ALWAYS_ON
+
+
+def pool_policies(resource):
+    """{pool name: policy} for the cluster's AKS Node Pool sub-resources; a pool without one follows."""
+    return {sub.name: cluster_power_schedule.pool_policy(sub) for sub in pool_sub_resources(resource)}
+
+
+def has_node_auto_provisioning(cluster_json):
+    """True when the cluster uses node auto-provisioning, which cannot stop node pools.
+
+    properties.nodeProvisioningProfile.mode is Auto (Manual is the default).
+    https://learn.microsoft.com/en-us/azure/aks/use-node-auto-provisioning
+    https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+    """
+    props = (cluster_json or {}).get("properties") or {}
+    return str((props.get("nodeProvisioningProfile") or {}).get("mode") or "").lower() == "auto"
+
+
+def pools_stopped_by_schedule(resource):
+    """Names of the node pools the power schedule stopped on their own and has not started again."""
+    return sorted(name for name, entry in _saved_sizes(resource).items()
+                  if isinstance(entry, dict) and entry.get("stopped"))
+
+
+def schedule_off_plan(resource, cluster_json=None):
+    """What the next scheduled off does, from CloudBolt's records only (no Azure call).
+
+    Keys: mode ("cluster" stops the whole cluster, "pools" keeps it running
+    and stops only ``stop``), stop (User pools that follow), keep_user (User
+    pools that are always on), system (System pools, never stopped),
+    system_always_on (System pools marked always on, which change nothing),
+    nap (cluster_json shows node auto-provisioning) and no_effect (one
+    sentence on why the schedule can do nothing, or "").
+    """
+    stop, keep_user, system, system_always_on = [], [], [], []
+    for sub in pool_sub_resources(resource):
+        mode = str(sub.get_cf_values_as_dict().get("aks_pool_mode") or "")
+        always_on = cluster_power_schedule.pool_policy(sub) == POLICY_ALWAYS_ON
+        if mode == POOL_MODE_SYSTEM:
+            system.append(sub.name)
+            if always_on:
+                system_always_on.append(sub.name)
+        elif always_on:
+            keep_user.append(sub.name)
+        else:
+            stop.append(sub.name)
+    nap = has_node_auto_provisioning(cluster_json)
+    mode = "pools" if keep_user else "cluster"
+    no_effect = ""
+    if nap:
+        no_effect = ("The cluster uses node auto-provisioning, which AKS cannot stop, so the power schedule "
+                     "cannot stop the cluster or its node pools.")
+    elif mode == "pools" and not stop:
+        no_effect = ("Every User node pool is set to always on and System pools cannot be stopped, so a "
+                     "scheduled off stops nothing.")
+    return {"mode": mode, "stop": sorted(stop), "keep_user": sorted(keep_user), "system": sorted(system),
+            "system_always_on": sorted(system_always_on), "nap": nap, "no_effect": no_effect}
+
+
+def _mark_pool(resource, name, pool_json):
+    """Remember that the schedule is stopping a pool, with the size it runs now."""
+    sizes = _saved_sizes(resource)
+    entry = _size_entry(pool_json)
+    entry["stopped"] = True
+    sizes[name] = entry
+    _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(sizes)})
+
+
+def _unmark_pool(resource, name):
+    sizes = _saved_sizes(resource)
+    if name in sizes:
+        del sizes[name]
+        _store(resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(sizes)})
+
+
+def _pool_settled(pool_json):
+    return _is_terminal(((pool_json or {}).get("properties") or {}).get("provisioningState"))
+
+
+def stopped_pool_message(resource, pool_name):
+    """Why a node pool is stopped, for the day-2 actions that cannot run on it. Never raises."""
+    try:
+        if pool_name not in pools_stopped_by_schedule(resource):
+            return (f"Node pool '{pool_name}' is stopped, not by the power schedule. Start it in Azure "
+                    "(the portal, or az aks nodepool start).")
+        status = power_schedule_status(resource)
+        text = f"Node pool '{pool_name}' is stopped by the cluster's power schedule"
+        if status["next_start_utc"]:
+            text += f" and starts again {_local_text(status['next_start_utc'], status['timezone'])}"
+        return (text + f". To use it now, set its policy to Always on with {POOL_POLICY_ACTION_NAME}, "
+                "which starts it at once.")
+    except Exception as exc:  # noqa: BLE001 - a message builder must not hide the real failure
+        logger.warning("Could not build the stopped-pool message: %s", exc)
+        return f"Node pool '{pool_name}' is stopped by the cluster's power schedule."
+
+
+def start_scheduled_pool(resource, cluster, name, progress=None):
+    """Start a node pool the schedule stopped, wait, and clear its marker. Returns the pool.
+
+    The cluster must be running. https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+    """
+    progress = progress or set_progress
+    pool = cluster.get_pool(name)
+    if pool_is_stopped(pool):
+        progress(f"Starting node pool '{name}' of '{cluster.name}'...")
+        pool = cluster.set_pool_power(name, POWER_RUNNING, saved=_saved_sizes(resource).get(name))
+    if not pool_is_stopped(pool):
+        _unmark_pool(resource, name)
+    upsert_pool_sub_resource(resource, pool, keep_counts=pool_is_stopped(pool))
+    return pool
+
+
+def _pool_want(resource, kind, due, state):
+    """What the node pool engine should do on this pass: "off" (stop the pools that follow), "on" (start
+    every pool the schedule stopped), "release" (start only the stopped pools that are now always on), or None."""
+    marked = pools_stopped_by_schedule(resource)
+    if kind == "off" and (due or state == STATE_POOLS_STOPPING) and schedule_off_plan(resource)["mode"] == "pools":
+        return "off"
+    if marked:
+        if kind in ("on", None):
+            return "on"
+        policies = pool_policies(resource)
+        if any(policies.get(name) == POLICY_ALWAYS_ON for name in marked):
+            return "release"
+    if state in (STATE_POOLS_STOPPING, STATE_POOLS_STARTING):
+        # Nothing left to do for an earlier pass: settle the state.
+        return "release"
+    return None
+
+
+def _next_pool_op(resource, cluster, want):
+    """The next node pool power change, as ((pool name, Stopped or Running) or None, busy).
+
+    One pool at a time. Pools the schedule stopped are started first when
+    ``want`` is "on", or when their policy is now always on. With ``want`` "off"
+    the next running User pool that follows is stopped. ``busy`` is True when a
+    pool that matters is still changing, so the caller waits.
+    """
+    pools = cluster.list_pools()
+    policies = pool_policies(resource)
+    by_name = {pool.get("name"): pool for pool in pools}
+    busy = False
+    for name in pools_stopped_by_schedule(resource):
+        pool = by_name.get(name)
+        if pool is None:
+            _unmark_pool(resource, name)
+            continue
+        if want != "on" and policies.get(name) != POLICY_ALWAYS_ON:
+            continue
+        if not _pool_settled(pool):
+            busy = True
+            continue
+        if not pool_is_stopped(pool):
+            _unmark_pool(resource, name)
+            continue
+        return (name, POWER_RUNNING), busy
+    if want == "off":
+        for pool in pools:
+            name = pool.get("name")
+            props = pool.get("properties") or {}
+            if props.get("mode") != POOL_MODE_USER or policies.get(name) == POLICY_ALWAYS_ON:
+                continue
+            if pool_is_stopped(pool):
+                continue
+            if not _pool_settled(pool):
+                busy = True
+                continue
+            state = str(props.get("provisioningState") or "")
+            if state.lower() != "succeeded":
+                # AKS stops only a pool whose provisioningState is Succeeded.
+                set_progress(f"Node pool '{name}' is {state}, not Succeeded, so the schedule leaves it running.")
+                continue
+            return (name, POWER_STOPPED), busy
+    return None, busy
+
+
+def _issue_pool_op(plan, op, progress):
+    """Ask AKS for one node pool power change without waiting, and record it."""
+    resource, cluster, pool = plan["resource"], plan["cluster"], plan["pool"]
+    name, code = op
+    stopping = code == POWER_STOPPED
+    if stopping:
+        _mark_pool(resource, name, cluster.get_pool(name))
+    try:
+        cluster.request_pool_power(name, code, saved=_saved_sizes(resource).get(name))
+    except AKSError:
+        if stopping:
+            _unmark_pool(resource, name)
+        raise
+    progress(f"Scheduled: {'stopping' if stopping else 'starting'} node pool '{name}' of cluster '{cluster.name}'")
+    pool["op"], pool["issued_at"] = op, time.time()
+    _store(resource, **{SCHEDULE_STATE_FIELD: STATE_POOLS_STOPPING if pool["want"] == "off" else STATE_POOLS_STARTING})
+
+
+def _finalize_pools(plan, progress, failed=False):
+    """No node pool change is left: refresh the pool records and record the state."""
+    resource, cluster, pool, result = plan["resource"], plan["cluster"], plan["pool"], plan["result"]
+    if not failed:
+        try:
+            pools = cluster.list_pools()
+            if pools:
+                sync_pool_sub_resources(resource, pools)
+        except AKSError as exc:
+            progress(f"Node pools were not refreshed: {exc}")
+    values = {SCHEDULE_STATE_FIELD: STATE_POOLS_OFF if pools_stopped_by_schedule(resource) else "on"}
+    if failed and plan["stamp"]:
+        # Retry the boundary on the next run while it is inside the window.
+        values[SCHEDULE_LAST_APPLIED_FIELD] = None
+    _store(resource, **values)
+    if pool["changed"]:
+        result["changed"].append(result["cluster"])
+        result["notes"].extend(pool["changed"])
+
+
+def _advance_pool_plan(plan, progress):
+    """Follow the node pool change in flight and issue the next one. True while it still waits on AKS."""
+    resource, cluster, pool, result = plan["resource"], plan["cluster"], plan["pool"], plan["result"]
+    if pool["op"] is not None:
+        pname, code = pool["op"]
+        current = cluster.get_pool(pname, allow_404=True)
+        if current is None:
+            _unmark_pool(resource, pname)
+        elif not _pool_settled(current):
+            return True
+        elif pool_is_stopped(current) == (code == POWER_STOPPED):
+            if code == POWER_RUNNING:
+                _unmark_pool(resource, pname)
+            upsert_pool_sub_resource(resource, current, keep_counts=pool_is_stopped(current))
+            pool["changed"].append(f"{pname} {'stopped' if code == POWER_STOPPED else 'started'}")
+        else:
+            issued = pool["issued_at"]
+            if issued is not None and time.time() - issued < _TRANSITION_GRACE_SECONDS:
+                return True
+            if code == POWER_STOPPED:
+                _unmark_pool(resource, pname)
+            power = str((((current.get("properties") or {}).get("powerState")) or {}).get("code") or "unknown")
+            result["errors"].append(
+                f"{result['cluster']}: node pool '{pname}' did not {'stop' if code == POWER_STOPPED else 'start'}: "
+                f"power state {power}"
+            )
+            _finalize_pools(plan, progress, failed=True)
+            return False
+        pool["op"] = None
+    op, busy = _next_pool_op(resource, cluster, pool["want"])
+    if op is None:
+        if busy:
+            return True
+        _finalize_pools(plan, progress)
+        return False
+    _issue_pool_op(plan, op, progress)
+    return True
+
+
+def _start_pool_work(plan, current, want, due, stamp, progress):
+    """Phase one of the node pool modes: issue the first node pool change, or settle when there is none."""
+    resource, cluster, result = plan["resource"], plan["cluster"], plan["result"]
+    name = result["cluster"]
+    provisioning = _provisioning_state(current)
+    if not _is_terminal(provisioning):
+        result["waiting"].append(f"{name} (another operation is in progress: {provisioning})")
+        return
+    if want == "off" and has_node_auto_provisioning(current):
+        result["errors"].append(
+            f"{name}: AKS cannot stop node pools of a cluster with node auto-provisioning, so the scheduled "
+            "off was not applied"
+        )
+        return
+    plan["pool"] = {"want": want, "op": None, "issued_at": None, "changed": []}
+    if due and stamp:
+        plan["stamp"] = stamp
+        _store(resource, **{SCHEDULE_LAST_APPLIED_FIELD: stamp})
+    try:
+        op, busy = _next_pool_op(resource, cluster, want)
+        if op is not None:
+            _issue_pool_op(plan, op, progress)
+            return
+    except AKSError as exc:
+        result["errors"].append(f"{name}: {exc}")
+        plan["pool"] = None
+        if due and stamp:
+            _store(resource, **{SCHEDULE_LAST_APPLIED_FIELD: None})
+        return
+    if busy:
+        # A pool is still changing: the shared wait follows it up.
+        _store(resource, **{SCHEDULE_STATE_FIELD: STATE_POOLS_STOPPING if want == "off" else STATE_POOLS_STARTING})
+        return
+    _finalize_pools(plan, progress)
+    result["skipped"].append(name)
 
 
 def _blank_result(cluster, action="none", boundary=None):
@@ -2107,6 +2488,7 @@ def _blank_result(cluster, action="none", boundary=None):
         "skipped": [],
         "waiting": [],
         "errors": [],
+        "notes": [],
     }
 
 
@@ -2137,6 +2519,12 @@ def start_power_schedule(resource, now_utc, progress=None, max_age=MAX_BOUNDARY_
     recorded without a request; one with another operation running is listed
     under waiting; a refused request is an error and nothing is stamped, so
     the next run retries while the transition is inside max_age.
+
+    When a User node pool is always on, a due off keeps the cluster running
+    and stops only the User pools that follow, one pool per request (see
+    schedule_off_plan); a due on, or a pool whose policy became always on,
+    starts the pools the schedule stopped. The plan then carries a "pool" dict
+    that finish_power_schedules follows up.
     https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
     https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
     https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
@@ -2146,7 +2534,7 @@ def start_power_schedule(resource, now_utc, progress=None, max_age=MAX_BOUNDARY_
     name = values.get(AKS_MARKER_FIELD) or resource.name
     result = _blank_result(name)
     plan = {"resource": resource, "result": result, "cluster": None, "kind": None, "stamp": None,
-            "issued_at": None}
+            "issued_at": None, "pool": None}
 
     state = values.get(SCHEDULE_STATE_FIELD) or ""
     last_applied = values.get(SCHEDULE_LAST_APPLIED_FIELD) or ""
@@ -2163,7 +2551,14 @@ def start_power_schedule(resource, now_utc, progress=None, max_age=MAX_BOUNDARY_
         result["boundary"] = stamp
         due = now_utc - when <= max_age and stamp != last_applied
     pending = state in ("stopping", "starting")
-    if not due and not pending:
+    want_pool = None
+    try:
+        want_pool = _pool_want(resource, kind, due, state)
+    except Exception as exc:  # noqa: BLE001 - the node pool modes must not break the whole-cluster path
+        # Do not fall through to a whole-cluster stop when the policies cannot be read.
+        result["errors"].append(f"{name}: the node pool policies could not be read ({exc}); nothing was changed")
+        return plan
+    if not due and not pending and not want_pool:
         return plan
     if due:
         result["action"] = kind
@@ -2180,9 +2575,21 @@ def start_power_schedule(resource, now_utc, progress=None, max_age=MAX_BOUNDARY_
         return plan
     plan["cluster"] = cluster
 
+    # Node pool modes: the cluster runs and no cluster stop or start is in flight.
+    if want_pool and not pending and power_state(current) != POWER_STOPPED:
+        _start_pool_work(plan, current, want_pool, due, stamp, progress)
+        return plan
+
+    if want_pool == "off" and pending and due:
+        # The schedule keeps pools running, so never stop the whole cluster: wait for the operation in flight.
+        result["waiting"].append(f"{name} (the cluster is {state}; the scheduled off is retried on the next run)")
+        plan["kind"] = "off" if state == "stopping" else "on"
+        return plan
+
     if not due:
         # A stop or start from an earlier run: follow it up.
-        plan["kind"] = "off" if state == "stopping" else "on"
+        if pending:
+            plan["kind"] = "off" if state == "stopping" else "on"
         return plan
 
     want = POWER_STOPPED if kind == "off" else POWER_RUNNING
@@ -2239,13 +2646,21 @@ def finish_power_schedules(plans, timeout=480, progress=None, poll_seconds=POLL_
     """
     progress = progress or set_progress
     deadline = time.time() + timeout
-    live = [p for p in plans if p["kind"] and p["cluster"] is not None]
+    live = [p for p in plans if (p["kind"] or p["pool"]) and p["cluster"] is not None]
     while live:
         still = []
         for plan in live:
             result = plan["result"]
             name = result["cluster"]
             kind = plan["kind"]
+            if plan["pool"]:
+                # A node pool mode: one pool change at a time, followed up here.
+                try:
+                    if _advance_pool_plan(plan, progress):
+                        still.append(plan)
+                except Exception as exc:  # noqa: BLE001 - the state stays as it is; the next run reads the pools again
+                    result["errors"].append(f"{name}: {exc}")
+                continue
             want = POWER_STOPPED if kind == "off" else POWER_RUNNING
             try:
                 try:
@@ -2301,7 +2716,8 @@ def power_schedule_status(resource, now_utc=None, cluster_json=None):
     raises. Keys: has_schedule, timezone, state, last_applied, next_action,
     next_time_utc and next_start_utc (ISO UTC; the latter is the next "on",
     None when there is none), saved_sizes ({pool: {"count", "min", "max",
-    "mode"}}), engine_enabled (True or False for whether the RECURRING_JOB_NAME
+    "mode", "stopped"}}), stopped_pools (node pools the schedule stopped on their own), off_plan
+    (schedule_off_plan), engine_enabled (True or False for whether the RECURRING_JOB_NAME
     recurring job exists and is enabled; None when that lookup failed),
     power_state (from cluster_json when given, else the stored one), stopped,
     stopped_by_schedule (stopped and the schedule stopped or is stopping it),
@@ -2316,6 +2732,8 @@ def power_schedule_status(resource, now_utc=None, cluster_json=None):
         "next_time_utc": None,
         "next_start_utc": None,
         "saved_sizes": {},
+        "stopped_pools": [],
+        "off_plan": None,
         "engine_enabled": None,
         "power_state": "",
         "stopped": False,
@@ -2331,6 +2749,7 @@ def power_schedule_status(resource, now_utc=None, cluster_json=None):
         status["state"] = values.get(SCHEDULE_STATE_FIELD) or None
         status["last_applied"] = values.get(SCHEDULE_LAST_APPLIED_FIELD) or None
         status["saved_sizes"] = _saved_sizes(resource)
+        status["stopped_pools"] = pools_stopped_by_schedule(resource)
         if tz_name:
             upcoming = next_boundary_from_times(on_times, off_times, tz_name, now)
             if upcoming:
@@ -2345,6 +2764,10 @@ def power_schedule_status(resource, now_utc=None, cluster_json=None):
         status["orphaned"] = status["stopped_by_schedule"] and not status["has_schedule"]
     except Exception as exc:  # noqa: BLE001 - a status read must not break a page
         logger.warning("power schedule status unavailable: %s", exc)
+    try:
+        status["off_plan"] = schedule_off_plan(resource, cluster_json)
+    except Exception as exc:  # noqa: BLE001 - the plan alone may fail without blanking the rest
+        logger.warning("power schedule off plan unavailable: %s", exc)
     try:
         from jobs.models import RecurringJob
 

@@ -14,6 +14,16 @@
 </div>
 {% endif %}
 
+{% if all_always_on %}
+<div class="gke-banner">
+  <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+  <div class="gke-banner-body">
+    <div class="gke-banner-t">{% trans "This schedule has no effect" %}</div>
+    <div class="gke-banner-s">{% trans "Every node pool is set to always on, so none is scaled down in off hours. Set a pool to Follow cluster schedule with Set GKE Node Pool Power Schedule Policy." %}</div>
+  </div>
+</div>
+{% endif %}
+
 {% if has_schedule and engine_missing %}
 <div class="gke-banner">
   <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
@@ -95,7 +105,8 @@
 <div class="gke-card gke-ps-help">
   <div class="gke-card-h"><span class="gke-card-t">{% trans "What the schedule does" %}</span></div>
   <ul class="gke-steps">
-    <li>{% trans "At an off time every node pool is scaled to zero and all pods stop." %}</li>
+    <li>{% trans "At an off time every node pool is scaled to zero and all pods stop, except pools set to always on." %}</li>
+    {% if always_on %}<li>{% trans "Stay on in off hours" %}: {{ always_on|join:", " }}</li>{% endif %}
     <li>{% trans "At an on time the previous sizes are restored, and pods owned by Deployments, StatefulSets and DaemonSets start again. Standalone pods and running jobs do not come back." %}</li>
     <li>{% trans "The GKE cluster management fee, disks and load balancers keep billing while the node pools are at zero." %}</li>
     <li>{% trans "A manual scale-up outside hours stays until the next scheduled change." %}</li>

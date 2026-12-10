@@ -44,7 +44,8 @@ Namespace blueprint (BP-e4c0q58z):
 - Power Schedule: CloudBolt's own weekly power schedule for the cluster, with
   the state the node-group scheduling job last applied (eks_nodegroups shared
   module); the Cluster and Node groups tabs note when it holds the node groups
-  at zero. The add-on table also lists default add-ons that are self-managed
+  at zero, and which node groups are set to stay on in off hours. The Node
+  groups table marks those. The add-on table also lists default add-ons that are self-managed
   or missing (eks_addons shared module) with an Install cluster add-ons button.
 
 Every button starts one of the blueprint's resource actions as a CloudBolt
@@ -120,6 +121,7 @@ ACTION_ADD_NODEGROUP = "Add AWS EKS Nodegroup"
 ACTION_LIST_NODEGROUPS = "List AWS EKS Nodegroup"
 ACTION_DELETE_NODEGROUP = "Delete AWS EKS Nodegroup"
 ACTION_SCALE_NODEGROUP = "Scale AWS EKS Nodegroup"
+ACTION_SET_NODEGROUP_POLICY = "Set AWS EKS Nodegroup Power Schedule Policy"
 ACTION_UPGRADE_NODEGROUP = "Upgrade AWS EKS Nodegroup"
 ACTION_UPDATE_ADDON = "Update AWS EKS Add-on"
 ACTION_CREATE_NAMESPACE = "Create AWS EKS Namespace"
@@ -747,6 +749,45 @@ def _asg_counts(resource, asg_names, warnings):
     return counts
 
 
+# A node group's power schedule policy lives on its eks_nodegroup sub-resource
+# (eks_nodegroups.nodegroup_policies); only this value changes how the page looks.
+POLICY_ALWAYS_ON = "always_on"
+
+
+def _nodegroup_policies(resource):
+    """{node group name: policy} for the cluster's tracked node groups, from
+    the database only; {} when the eks_nodegroups module (or this function, on
+    an older copy) is not on this CloudBolt, so every node group counts as
+    following the schedule."""
+    try:
+        from shared_modules.eks_nodegroups import nodegroup_policies
+    except ImportError:
+        return {}
+    except Exception:
+        logger.warning("The eks_nodegroups shared module could not be imported", exc_info=True)
+        return {}
+    try:
+        return nodegroup_policies(resource)
+    except Exception:
+        logger.exception("Node group power schedule policies failed for resource %s", resource.id)
+        return {}
+
+
+def _every_nodegroup_always_on(resource, policies):
+    """True only when AWS lists node groups and every one is set to always on
+    (a node group without a sub-resource follows the schedule). AWS is called
+    only when some tracked node group is always on; False when the list cannot
+    be read."""
+    if POLICY_ALWAYS_ON not in policies.values():
+        return False
+    try:
+        names = _paginate(_client(resource).list_nodegroups, "nodegroups", clusterName=_cluster_name(resource))
+    except Exception:
+        logger.warning("Could not list node groups of resource %s", resource.id, exc_info=True)
+        return False
+    return bool(names) and all(policies.get(n) == POLICY_ALWAYS_ON for n in names)
+
+
 def _nodegroups_context(resource, profile):
     client = _client(resource)
     name = _cluster_name(resource)
@@ -771,6 +812,7 @@ def _nodegroups_context(resource, profile):
         return [a["name"] for a in (group.get("resources") or {}).get("autoScalingGroups", []) or [] if a.get("name")]
 
     counts = _asg_counts(resource, [n for g in groups for n in asg_names(g)], warnings)
+    policies = _nodegroup_policies(resource)
     can_scale = _action_for(profile, resource, ACTION_SCALE_NODEGROUP) is not None
     can_delete = _action_for(profile, resource, ACTION_DELETE_NODEGROUP) is not None
     # CloudBolt's own dialog: the action's dropdown lists every node group
@@ -808,6 +850,7 @@ def _nodegroups_context(resource, profile):
             "nodes": nodes,
             "issues": _issues(group.get("health")),
             "tracked": nodegroup_name in tracked,
+            "always_on": policies.get(nodegroup_name) == POLICY_ALWAYS_ON,
             "upgrade_url": upgrade_url if group.get("amiType") != CUSTOM_AMI_TYPE else "",
             "scale_url": (
                 reverse("aws_eks_scale_nodegroup", args=[resource.id, nodegroup_name])
@@ -1545,7 +1588,13 @@ def _schedule_notice(resource):
             return ""
         if not status.get("has_schedule"):
             return ORPHANED_OFF_TEXT
+        policies = _nodegroup_policies(resource)
+        stay_on = sorted(n for n, p in policies.items() if p == POLICY_ALWAYS_ON)
+        if stay_on and _every_nodegroup_always_on(resource, policies):
+            return ""
         text = "Node groups are scaled to zero by the power schedule"
+        if stay_on:
+            text += " (except {})".format(", ".join(stay_on))
         if status.get("next_action") == "on":
             when = _schedule_time(status.get("next_time_utc"), status.get("timezone"))
             if when:
@@ -1745,6 +1794,12 @@ def _power_schedule_context(resource, profile):
         except NoReverseMatch:
             edit_url = ""
 
+    # Node groups the schedule never scales down; when every tracked node group
+    # is one, the schedule changes nothing.
+    policies = _nodegroup_policies(resource)
+    stay_on = sorted(n for n, p in policies.items() if p == POLICY_ALWAYS_ON)
+    all_always_on = bool(has_schedule and _every_nodegroup_always_on(resource, policies))
+
     status = None
     # True only when the lookup worked and found the job missing or disabled;
     # None means the module could not tell.
@@ -1762,11 +1817,13 @@ def _power_schedule_context(resource, profile):
             elif when and raw.get("next_action") == "on":
                 upcoming = "Starts {}".format(when)
             saved = raw.get("saved_sizes") or {}
+            scaled = state == "off" and not all_always_on
             status = {
-                "scaled": state == "off",
+                "scaled": scaled,
                 "text": (
-                    "Node groups are scaled to zero by the schedule" if state == "off"
-                    else "Node groups are running" if state == "on"
+                    "Node groups are scaled to zero by the schedule"
+                    + (", except those that stay on" if stay_on else "") if scaled
+                    else "Node groups are running" if state in ("on", "off")
                     else "Node groups run at their normal size; the schedule has not changed them yet"
                 ),
                 "next": upcoming,
@@ -1794,6 +1851,9 @@ def _power_schedule_context(resource, profile):
         "status": status,
         "hours": hours,
         "engine_missing": engine_missing,
+        "stay_on": stay_on,
+        "all_always_on": all_always_on,
+        "policy_url": _action_url(profile, resource, ACTION_SET_NODEGROUP_POLICY) if policies else "",
         "orphaned_off": orphaned_off,
         "orphaned_text": ORPHANED_OFF_TEXT,
         "job_name": POWER_SCHEDULE_JOB,

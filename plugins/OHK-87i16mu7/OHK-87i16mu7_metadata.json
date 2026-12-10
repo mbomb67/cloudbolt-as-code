@@ -1,0 +1,57 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "The managed node group to set the policy on, as AWS lists it, with its current policy.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-87x9v2ux",
+            "label": "Node Group",
+            "name": "nodegroup_name",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Follow cluster schedule scales the node group to zero at each scheduled off; Always on never scales it down.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-mdabk99f",
+            "label": "Power Schedule Policy",
+            "name": "power_schedule_policy",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-uj1izdsm",
+            "shared_modules/SHM-uvuwh2u4"
+        ]
+    },
+    "description": "Sets whether the cluster's power schedule scales a managed node group down in off hours, and restores a node group held at zero when it is set to always on.",
+    "id": "OHK-87i16mu7",
+    "max_retries": 0,
+    "name": "Set AWS EKS Nodegroup Power Schedule Policy",
+    "resource_technologies": [],
+    "script_filename": "OHK-87i16mu7_script.py",
+    "shared": true,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
