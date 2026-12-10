@@ -1,0 +1,17 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-rqbeibxt"
+        ]
+    },
+    "description": "Returns every ROSA Classic cluster that Red Hat OpenShift Cluster Manager lists, and the machine pools of the clusters CloudBolt tracks, for the discovery sync to adopt or refresh, and marks a machine pool Historical only when Red Hat confirms it no longer exists.",
+    "id": "OHK-ncpvz1um",
+    "last_updated": "2026-12-10",
+    "max_retries": 0,
+    "name": "ROSA Cluster Discovery",
+    "resource_technologies": [],
+    "script_filename": "OHK-ncpvz1um_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

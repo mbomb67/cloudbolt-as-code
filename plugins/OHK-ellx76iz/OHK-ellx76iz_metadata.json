@@ -1,0 +1,16 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-rqbeibxt"
+        ]
+    },
+    "description": "Stops the virtual machines on each OpenShift machine pool and scales it to zero at its power schedule's off times, then scales it back and starts the same virtual machines at its on times.",
+    "id": "OHK-ellx76iz",
+    "max_retries": 0,
+    "name": "Scale OpenShift Machine Pools on Power Schedule",
+    "resource_technologies": [],
+    "script_filename": "OHK-ellx76iz_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

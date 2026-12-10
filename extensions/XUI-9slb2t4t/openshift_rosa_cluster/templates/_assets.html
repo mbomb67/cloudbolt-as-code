@@ -1,0 +1,208 @@
+{% comment %}
+  Shared styles and panel loader for the Red Hat OpenShift on AWS tabs.
+  Styles are inline and theme-safe: tokens derive from --bs-primary /
+  --bs-body-color / --surface like CloudBolt's own order and resource pages,
+  so Branded Themes and dark mode re-theme the tabs without an asset build.
+  Cards are set off from the tab by a transparent overlay of the theme's text
+  color (a background and a border, never opacity, so text keeps its color).
+  Blocks marked rosa-flat, the page headers and the tables, have no fill or
+  frame and sit on the tab's own surface.
+  Class names carry a rosa- prefix so they never meet other cluster extensions'.
+{% endcomment %}
+<style>
+  .rosax {
+    --rosa-muted: color-mix(in srgb, var(--bs-body-color, #212529) 72%, var(--surface, #fff));
+    --rosa-soft: color-mix(in srgb, var(--bs-body-color, #212529) 78%, transparent);
+    --rosa-card: color-mix(in srgb, var(--bs-body-color, #212529) 6%, transparent);
+    --rosa-line: color-mix(in srgb, var(--bs-body-color, #212529) 20%, transparent);
+    --rosa-rule: color-mix(in srgb, var(--bs-body-color, #212529) 13%, transparent);
+    --rosa-surface-2: color-mix(in srgb, var(--bs-body-color, #212529) 6%, transparent);
+    --rosa-primary: var(--bs-primary, #0d6efd);
+    --rosa-ok: var(--bs-success, #198754);
+    --rosa-warn: var(--bs-warning, #ffc107);
+    --rosa-warn-text: color-mix(in srgb, var(--bs-warning, #ffc107) 55%, var(--bs-body-color, #212529));
+    --rosa-bad: var(--bs-danger, #dc3545);
+  }
+  .rosax .rosa-card { background: var(--rosa-card); border: 1px solid var(--rosa-line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+  .rosax .rosa-ps { margin-bottom: 16px; }
+  .rosax .rosa-ps-block { display: inline-flex; flex-direction: column; gap: 16px; max-width: 100%; min-width: min(100%, 560px); vertical-align: top; }
+  .rosax .rosa-ps-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+  .rosax .rosa-ps-block .rosa-card { margin-bottom: 0; }
+  /* The block is as wide as its top row wants (or the space there is). Side by
+     side the cards keep their natural widths; when they do not fit they wrap,
+     and grow so each fills its line, the same width as the help card. */
+  .rosax .rosa-ps-top > .rosa-card { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+  .rosax .rosa-ps-top .rosa-body { min-width: 0; overflow-x: auto; }
+  .rosax .rosa-ps-help { width: 0; min-width: 100%; }
+  .rosax .rosa-body { padding: 20px 24px; }
+  .rosax .rosa-status { display: flex; flex-direction: column; gap: 16px; }
+  .rosax .rosa-status .v { display: flex; align-items: flex-start; gap: 8px; }
+  .rosax .rosa-status .v > .bi { flex: 0 0 auto; margin-top: 2px; }
+  .rosax .rosa-status .rosa-ok-icon { color: var(--rosa-ok); }
+  .rosax .rosa-status-pair { display: flex; flex-wrap: wrap; gap: 16px 32px; }
+  .rosax .rosa-flat { margin-bottom: 26px; }
+  .rosax .rosa-flat > .rosa-hero-top { padding: 0; }
+  .rosax .rosa-flat > .rosa-card-h { padding: 0 0 12px; border-bottom: 0; }
+  .rosax .rosa-flat > .rosa-note { padding: 12px 0 0; }
+  .rosax .rosa-flat > .rosa-note + .rosa-note { padding-top: 4px; }
+  .rosax .rosa-flat > .rosa-empty { text-align: left; padding: 0 0 4px; }
+  .rosax .rosa-flat > .rosa-alert { background: var(--rosa-card); border: 1px solid var(--rosa-line); border-radius: 12px; }
+  .rosax .rosa-hero-top { display: flex; gap: 16px; align-items: flex-start; padding: 20px 24px; flex-wrap: wrap; }
+  .rosax .rosa-eyebrow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rosa-muted); }
+  .rosax .rosa-eyebrow .bi { font-size: 14px; color: var(--rosa-primary); }
+  .rosax .rosa-title { font-size: 27px; font-weight: 800; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+  .rosax .rosa-sub { font-size: 13.5px; font-weight: 600; color: var(--rosa-muted); margin-top: 6px; }
+  .rosax .rosa-tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .rosax .rosa-facts { display: flex; flex-wrap: wrap; gap: 10px 36px; margin-top: 16px; }
+  .rosax .rosa-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px 24px; padding: 20px 24px; }
+  .rosax .rosa-meta .cell { min-width: 0; }
+  .rosax .k { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--rosa-muted); margin-bottom: 3px; }
+  .rosax .v { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .rosax .rosa-card-h { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--rosa-line); flex-wrap: wrap; }
+  .rosax .rosa-card-t { font-size: 16px; font-weight: 700; }
+  .rosax .rosa-card-tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .rosax .rosa-card-tools .form-control { width: 220px; max-width: 100%; }
+  .rosax .rosa-sub-h { padding: 12px 24px; border-top: 1px solid var(--rosa-line); border-bottom: 1px solid var(--rosa-line); font-size: 12.5px; font-weight: 700; background: var(--rosa-surface-2); }
+  {# Cluster basics: two columns of label / value rows, like the console's Details page #}
+  .rosax .rosa-ess { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 40px; padding: 14px 24px 16px; }
+  .rosax .rosa-ess dl { margin: 0; }
+  .rosax .rosa-kv { display: grid; grid-template-columns: minmax(120px, 42%) minmax(0, 1fr); gap: 12px; padding: 6px 0; font-size: 13.5px; align-items: baseline; }
+  .rosax .rosa-kv dt { font-weight: 600; color: var(--rosa-muted); margin: 0; }
+  .rosax .rosa-kv dd { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  .rosax .rosa-props { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 26px; }
+  .rosax .rosa-props .rosa-card { margin-bottom: 0; }
+  .rosax .rosa-props dl { margin: 0; padding: 14px 24px 16px; }
+  .rosax .rosa-table { width: 100%; font-size: 13.5px; border-collapse: collapse; margin: 0; }
+  .rosax .rosa-table th { font-size: 12.5px; font-weight: 700; color: var(--bs-body-color, #212529); padding: 16px 10px; border-bottom: 1px solid var(--rosa-rule); text-align: left; white-space: nowrap; vertical-align: bottom; }
+  .rosax .rosa-table td { padding: 16px 10px; border-bottom: 1px solid var(--rosa-rule); vertical-align: middle; font-weight: 600; }
+  .rosax .rosa-table tbody tr:hover td { box-shadow: inset 0 0 0 999px var(--rosa-surface-2); }
+  .rosax .rosa-table tfoot td { font-weight: 700; color: var(--rosa-soft); }
+  .rosax .rosa-card .rosa-table tr > :first-child { padding-left: 24px; }
+  .rosax .rosa-card .rosa-table tr > :last-child { padding-right: 24px; }
+  .rosax .rosa-card .rosa-table tbody tr:last-child td { border-bottom: 0; }
+  .rosax .rosa-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--bs-body-color, #212529) 7%, transparent); color: var(--rosa-soft); }
+  .rosax .rosa-pill-ok { background: color-mix(in srgb, var(--rosa-ok) 14%, transparent); color: var(--rosa-ok); }
+  .rosax .rosa-pill-warn { background: color-mix(in srgb, var(--rosa-warn) 22%, transparent); color: var(--rosa-warn-text); }
+  .rosax .rosa-pill-bad { background: color-mix(in srgb, var(--rosa-bad) 12%, transparent); color: var(--rosa-bad); }
+  .rosax .rosa-pill-live { background: color-mix(in srgb, var(--rosa-primary) 13%, transparent); color: var(--rosa-primary); }
+  .rosax .rosa-tag { display: inline-block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--bs-body-color, #212529) 7%, transparent); color: var(--rosa-soft); vertical-align: middle; white-space: nowrap; }
+  .rosax .rosa-tag-warn { background: color-mix(in srgb, var(--rosa-warn) 22%, transparent); color: var(--rosa-warn-text); }
+  .rosax .rosa-tag-bad { background: color-mix(in srgb, var(--rosa-bad) 12%, transparent); color: var(--rosa-bad); }
+  .rosax .rosa-tag-ok { background: color-mix(in srgb, var(--rosa-ok) 14%, transparent); color: var(--rosa-ok); }
+  .rosax .rosa-tag-info { background: color-mix(in srgb, var(--rosa-primary) 13%, transparent); color: var(--rosa-primary); }
+  .rosax .rosa-muted { color: var(--rosa-muted); font-weight: 600; }
+  .rosax .rosa-hint { font-size: 11.5px; color: var(--rosa-muted); font-weight: 600; margin-top: 3px; }
+  .rosax .rosa-mono { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  .rosax .rosa-nowrap { white-space: nowrap; }
+  .rosax .rosa-empty { color: var(--rosa-muted); font-weight: 600; font-size: 12.5px; text-align: center; padding: 18px 24px; }
+  .rosax .rosa-banner { --rosa-tint: var(--rosa-warn); display: flex; gap: 12px; padding: 16px 24px; margin-bottom: 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--rosa-tint) 35%, transparent); background: color-mix(in srgb, var(--rosa-tint) 12%, transparent); }
+  .rosax .rosa-banner > .bi { font-size: 18px; color: var(--rosa-warn-text); flex: 0 0 auto; margin-top: 2px; }
+  .rosax .rosa-banner-info { --rosa-tint: var(--rosa-primary); }
+  .rosax .rosa-banner-info > .bi { color: var(--rosa-primary); }
+  .rosax .rosa-banner-bad { --rosa-tint: var(--rosa-bad); }
+  .rosax .rosa-banner-bad > .bi { color: var(--rosa-bad); }
+  .rosax .rosa-banner-btn { align-self: center; margin-left: auto; white-space: nowrap; }
+  .rosax .rosa-banner-body { flex: 1; min-width: 0; }
+  .rosax .rosa-banner-t { font-size: 13.5px; font-weight: 700; }
+  .rosax .rosa-banner-s { font-size: 12.5px; color: var(--rosa-muted); font-weight: 600; }
+  .rosax .rosa-issues { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .rosax .rosa-issues li { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; }
+  .rosax .rosa-issues li .bi { color: var(--rosa-warn-text); flex: 0 0 auto; margin-top: 2px; }
+  .rosax .rosa-issues li .rosa-mono { font-size: 11.5px; color: var(--rosa-muted); }
+  .rosax .rosa-versions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rosax .rosa-alert { display: flex; gap: 10px; align-items: flex-start; padding: 16px 24px; font-size: 13px; font-weight: 600; color: var(--rosa-bad); overflow-wrap: anywhere; }
+  .rosax .rosa-alert .bi { flex: 0 0 auto; margin-top: 2px; }
+  .rosax .rosa-note { padding: 12px 24px; font-size: 12px; color: var(--rosa-muted); font-weight: 600; }
+  .rosax .rosa-loading { padding: 20px 0; font-size: 12.5px; font-weight: 600; color: var(--rosa-muted); display: flex; align-items: center; gap: 8px; }
+  .rosax .rosa-spin { display: inline-block; animation: rosa-spin 1s linear infinite; }
+  .rosax .rosa-meter { height: 6px; max-width: 150px; border-radius: 999px; background: color-mix(in srgb, var(--bs-body-color, #212529) 9%, transparent); overflow: hidden; margin-top: 5px; }
+  .rosax .rosa-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--rosa-ok); }
+  .rosax .rosa-meter-warn > span { background: var(--rosa-warn); }
+  .rosax .rosa-meter-bad > span { background: var(--rosa-bad); }
+  .rosax .rosa-cond { display: inline-flex; align-items: center; gap: 4px; color: var(--rosa-warn-text); font-size: 12px; font-weight: 700; margin-right: 8px; white-space: nowrap; }
+  .rosax .rosa-row-tools { display: flex; gap: 6px; white-space: nowrap; justify-content: flex-end; }
+  .rosax .rosa-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 26px; }
+  .rosax .rosa-stat { background: var(--rosa-card); border: 1px solid var(--rosa-line); border-radius: 12px; padding: 20px 24px; }
+  .rosax .rosa-stat .k { margin-bottom: 6px; }
+  .rosax .rosa-stat .v { font-size: 24px; font-weight: 700; }
+  .rosax .rosa-stat .v .rosa-muted { font-size: 13.5px; }
+  .rosax .rosa-steps { margin: 0; padding: 16px 24px 4px 44px; }
+  .rosax .rosa-steps li { margin-bottom: 8px; }
+  .rosax .rosa-steps code { display: inline-block; padding: 4px 8px; border-radius: 6px; background: var(--rosa-surface-2); color: var(--bs-body-color, #212529); overflow-wrap: anywhere; margin-right: 6px; }
+  .rosax .rosa-pre { margin: 0; padding: 16px 24px; max-height: 420px; overflow: auto; background: var(--rosa-surface-2); white-space: pre; }
+  .rosax details.rosa-fold > summary { list-style: none; cursor: pointer; user-select: none; }
+  .rosax details.rosa-fold > summary::-webkit-details-marker { display: none; }
+  .rosax details.rosa-fold > summary .rosa-chevron { color: var(--rosa-muted); transition: transform .15s ease; }
+  .rosax details.rosa-fold[open] > summary .rosa-chevron { transform: rotate(90deg); }
+  .rosax details.rosa-fold:not([open]) > summary { border-bottom: 0; }
+  .rosax details.rosa-fold > summary:focus-visible { outline: 2px solid var(--rosa-primary); outline-offset: -2px; }
+  .rosax .rosa-quota { display: flex; flex-wrap: wrap; gap: 16px 24px; padding: 20px 24px; }
+  .rosax .rosa-quota-item { flex: 1 1 130px; min-width: 130px; cursor: default; }
+  .rosax .rosa-quota-item:focus-visible { outline: 2px solid var(--rosa-primary); outline-offset: 4px; border-radius: 4px; }
+  .rosax .rosa-quota-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .rosax .rosa-quota-top .k { margin-bottom: 0; }
+  .rosax .rosa-quota-top .rosa-hint { margin-top: 0; }
+  .rosax .rosa-quota-item .rosa-meter { max-width: none; height: 8px; margin-top: 6px; }
+  @keyframes rosa-spin { to { transform: rotate(360deg); } }
+</style>
+<script>
+(function () {
+  "use strict";
+  // Loads every [data-rosa-panel] inside a tab root from its data-rosa-src URL
+  // and wires client-side filters (data-rosa-filter), the reload button
+  // (data-rosa-refresh), and copy and download buttons (data-rosa-copy and
+  // data-rosa-download name the element whose text they take; the download
+  // file name comes from data-rosa-filename). A panel may name its source in
+  // data-rosa-loading.
+  window.rosaxInit = function (rootId) {
+    var $root = $("#" + rootId);
+    if (!$root.length || $root.data("rosax-ready")) { return; }
+    $root.data("rosax-ready", true);
+
+    function load($panel, url) {
+      var source = $panel.data("rosa-loading") || "CloudBolt";
+      $panel.html('<div class="rosa-loading"><i class="bi bi-arrow-repeat rosa-spin" aria-hidden="true"></i> Loading from ' + source + '…</div>');
+      $panel.load(url, function (response, status, xhr) {
+        if (status === "error") {
+          $panel.html('<div class="rosa-card"><div class="rosa-alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>Could not load this panel (HTTP ' + xhr.status + ').</div></div></div>');
+        } else {
+          if (window.c2 && c2.tooltips) { c2.tooltips.init($panel); }
+          $panel.trigger("rosax:loaded");
+        }
+      });
+    }
+    function loadAll() {
+      $root.find("[data-rosa-panel]").each(function () { load($(this), $(this).data("rosa-src")); });
+    }
+    $root.on("input", "input[data-rosa-filter]", function () {
+      var needle = this.value.toLowerCase();
+      $($(this).data("rosa-filter")).find("tbody tr[data-rosa-row]").each(function () {
+        $(this).toggle(this.textContent.toLowerCase().indexOf(needle) > -1);
+      });
+    });
+    $root.on("click", "[data-rosa-refresh]", function (e) { e.preventDefault(); loadAll(); });
+    $root.on("click", "[data-rosa-copy]", function (e) {
+      e.preventDefault();
+      var $button = $(this);
+      var text = $($button.data("rosa-copy")).text();
+      if (!navigator.clipboard) { return; }
+      navigator.clipboard.writeText(text).then(function () {
+        var $icon = $button.find("i.bi");
+        $icon.removeClass("bi-clipboard").addClass("bi-check2");
+        setTimeout(function () { $icon.removeClass("bi-check2").addClass("bi-clipboard"); }, 1500);
+      });
+    });
+    $root.on("click", "[data-rosa-download]", function (e) {
+      e.preventDefault();
+      var text = $($(this).data("rosa-download")).text();
+      var link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
+      link.download = $(this).data("rosa-filename") || "kubeconfig.yaml";
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 0);
+    });
+    loadAll();
+  };
+})();
+</script>

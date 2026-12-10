@@ -255,6 +255,22 @@
     ]
   },
   {
+    "id": "BP-cxdjsgis",
+    "type": "blueprints",
+    "name": "Red Hat OpenShift on AWS Cluster",
+    "description": "Discovers Red Hat OpenShift Service on AWS (ROSA Classic) clusters and their machine pools, and stops and starts a machine pool and its virtual machines on demand or on a power schedule.",
+    "path": "blueprints/BP-cxdjsgis",
+    "readme": "blueprints/BP-cxdjsgis/README.md",
+    "uses": [
+      "plugins/OHK-ncpvz1um",
+      "resource_actions/RSA-tjvzdwz6"
+    ],
+    "used_by": [],
+    "packages": [
+      "packages/PKG-0syo7e3u"
+    ]
+  },
+  {
     "id": "BP-dnsrec01",
     "type": "blueprints",
     "name": "DNS A Record",
@@ -800,6 +816,20 @@
     "enabled": true,
     "packages": [
       "packages/PKG-xev1ob4t"
+    ]
+  },
+  {
+    "id": "XUI-9slb2t4t",
+    "type": "extensions",
+    "name": "Red Hat OpenShift on AWS Cluster",
+    "description": "Adds a Machine Pools tab to Red Hat OpenShift Service on AWS cluster resources and a Power Schedule tab to their machine pools, showing the pools with their schedule state and the pool's schedule, saved node count, and virtual machines to start again.",
+    "path": "extensions/XUI-9slb2t4t",
+    "readme": "extensions/XUI-9slb2t4t/README.md",
+    "uses": [],
+    "used_by": [],
+    "enabled": true,
+    "packages": [
+      "packages/PKG-0syo7e3u"
     ]
   },
   {
@@ -1847,6 +1877,22 @@
     ]
   },
   {
+    "id": "PKG-0syo7e3u",
+    "type": "packages",
+    "name": "Red Hat OpenShift on AWS",
+    "description": "Red Hat OpenShift Service on AWS (ROSA Classic) clusters discovered into CloudBolt with their machine pools, a Power Schedule tab, and a recurring job that stops and starts machine pools and their virtual machines on schedule.",
+    "path": "packages/PKG-0syo7e3u",
+    "readme": "packages/PKG-0syo7e3u/README.md",
+    "uses": [],
+    "used_by": [],
+    "version": "1.0.0",
+    "contents": [
+      "extensions/XUI-9slb2t4t",
+      "recurring_jobs/RJB-8faytshv",
+      "blueprints/BP-cxdjsgis"
+    ]
+  },
+  {
     "id": "PKG-57ltvnbl",
     "type": "packages",
     "name": "OpenShift",
@@ -2215,6 +2261,21 @@
     "uses": [],
     "used_by": [
       "mcp_tool_actions/MTA-543b19sa"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-169diyux",
+    "type": "plugins",
+    "name": "Start or Stop OpenShift Machine Pool",
+    "description": "Stops the virtual machines on an OpenShift machine pool and scales it to zero, or scales it back and starts the same virtual machines again.",
+    "path": "plugins/OHK-169diyux",
+    "readme": "plugins/OHK-169diyux/README.md",
+    "uses": [
+      "shared_modules/SHM-rqbeibxt"
+    ],
+    "used_by": [
+      "resource_actions/RSA-tjvzdwz6"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -3886,6 +3947,21 @@
     "plugin_type": "CloudBolt Plug-in"
   },
   {
+    "id": "OHK-ellx76iz",
+    "type": "plugins",
+    "name": "Scale OpenShift Machine Pools on Power Schedule",
+    "description": "Stops the virtual machines on each OpenShift machine pool and scales it to zero at its power schedule's off times, then scales it back and starts the same virtual machines at its on times.",
+    "path": "plugins/OHK-ellx76iz",
+    "readme": "plugins/OHK-ellx76iz/README.md",
+    "uses": [
+      "shared_modules/SHM-rqbeibxt"
+    ],
+    "used_by": [
+      "recurring_jobs/RJB-8faytshv"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
     "id": "OHK-exqmrl0e",
     "type": "plugins",
     "name": "Join Linux Server to AD Domain",
@@ -4123,6 +4199,19 @@
     ],
     "used_by": [
       "blueprints/BP-8q96hrmd"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-j5dxku89",
+    "type": "plugins",
+    "name": "Show on OpenShift Machine Pools",
+    "description": "Shows the Start or Stop OpenShift Machine Pool action only on resources of the OpenShift Machine Pool type.",
+    "path": "plugins/OHK-j5dxku89",
+    "readme": "plugins/OHK-j5dxku89/README.md",
+    "uses": [],
+    "used_by": [
+      "resource_actions/RSA-tjvzdwz6"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -4532,6 +4621,21 @@
     ],
     "used_by": [
       "resource_actions/RSA-8zwsrcbv"
+    ],
+    "plugin_type": "CloudBolt Plug-in"
+  },
+  {
+    "id": "OHK-ncpvz1um",
+    "type": "plugins",
+    "name": "ROSA Cluster Discovery",
+    "description": "Returns every ROSA Classic cluster that Red Hat OpenShift Cluster Manager lists, and the machine pools of the clusters CloudBolt tracks, for the discovery sync to adopt or refresh, and marks a machine pool Historical only when Red Hat confirms it no longer exists.",
+    "path": "plugins/OHK-ncpvz1um",
+    "readme": "plugins/OHK-ncpvz1um/README.md",
+    "uses": [
+      "shared_modules/SHM-rqbeibxt"
+    ],
+    "used_by": [
+      "blueprints/BP-cxdjsgis"
     ],
     "plugin_type": "CloudBolt Plug-in"
   },
@@ -5971,6 +6075,23 @@
     ]
   },
   {
+    "id": "RJB-8faytshv",
+    "type": "recurring_jobs",
+    "name": "Scale OpenShift Machine Pools on Power Schedule",
+    "description": "Scales OpenShift machine pools to zero and back at the on and off times of each pool's power schedule, stopping and starting their virtual machines.",
+    "path": "recurring_jobs/RJB-8faytshv",
+    "readme": "recurring_jobs/RJB-8faytshv/README.md",
+    "uses": [
+      "plugins/OHK-ellx76iz"
+    ],
+    "used_by": [],
+    "enabled": true,
+    "schedule": "0,15,30,45 * * * *",
+    "packages": [
+      "packages/PKG-0syo7e3u"
+    ]
+  },
+  {
     "id": "RJB-do33f7f3",
     "type": "recurring_jobs",
     "name": "ServiceNow Request Approval Sync",
@@ -7104,6 +7225,22 @@
     "enabled": true
   },
   {
+    "id": "RSA-tjvzdwz6",
+    "type": "resource_actions",
+    "name": "Start or Stop OpenShift Machine Pool",
+    "description": "Stops the virtual machines on an OpenShift machine pool and scales it to zero, or scales it back and starts the same virtual machines again.",
+    "path": "resource_actions/RSA-tjvzdwz6",
+    "readme": "resource_actions/RSA-tjvzdwz6/README.md",
+    "uses": [
+      "plugins/OHK-169diyux",
+      "plugins/OHK-j5dxku89"
+    ],
+    "used_by": [
+      "blueprints/BP-cxdjsgis"
+    ],
+    "enabled": true
+  },
+  {
     "id": "RSA-tqy61754",
     "type": "resource_actions",
     "name": "Launch Helm Chart",
@@ -8000,6 +8137,7 @@
       "plugins/OHK-9zzqqz7t",
       "plugins/OHK-prew0osh",
       "plugins/OHK-ug53cdbx",
+      "shared_modules/SHM-rqbeibxt",
       "plugins/OHK-mpe8fl3d"
     ]
   },
@@ -8021,6 +8159,22 @@
       "plugins/OHK-pvo05e24",
       "plugins/OHK-pmyb1car",
       "plugins/OHK-oblhxhw2"
+    ]
+  },
+  {
+    "id": "SHM-rqbeibxt",
+    "type": "shared_modules",
+    "name": "rosa_machine_pools",
+    "description": "Client for the Red Hat OpenShift Cluster Manager API and the power schedule engine that scales a ROSA machine pool to zero and back, stopping and restarting its OpenShift Virtualization virtual machines.",
+    "path": "shared_modules/SHM-rqbeibxt",
+    "readme": "shared_modules/SHM-rqbeibxt/README.md",
+    "uses": [
+      "shared_modules/SHM-qmiweowv"
+    ],
+    "used_by": [
+      "plugins/OHK-ncpvz1um",
+      "plugins/OHK-ellx76iz",
+      "plugins/OHK-169diyux"
     ]
   },
   {

@@ -1,0 +1,136 @@
+{% load i18n %}
+{% if error %}
+<div class="rosa-card">
+  {% include "openshift_rosa_cluster/templates/_alert.html" %}
+</div>
+{% else %}
+
+{% if status_unavailable %}
+<div class="rosa-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="rosa-banner-body">
+    <div class="rosa-banner-t">{% trans "The schedule state is not available" %}</div>
+    <div class="rosa-banner-s">{% trans "The rosa_machine_pools shared module (SHM-rqbeibxt) could not be read, so only the schedule is shown." %}</div>
+  </div>
+</div>
+{% endif %}
+
+{% if status.failed %}
+<div class="rosa-card">
+  {% trans "The last scheduled change did not finish. Use Start or stop to try again." as failed_text %}
+  {% include "openshift_rosa_cluster/templates/_alert.html" with error=failed_text %}
+</div>
+{% endif %}
+
+{% if has_schedule and engine_missing %}
+<div class="rosa-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="rosa-banner-body">
+    <div class="rosa-banner-t">{% trans "This schedule is not being applied" %}</div>
+    <div class="rosa-banner-s">
+      {% blocktrans with job=job_name %}The recurring job "{{ job }}" is missing or disabled, so the machine pool keeps its current size. An administrator can enable it under Admin &gt; Recurring Jobs.{% endblocktrans %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="rosa-ps">
+<div class="rosa-ps-block">
+<div class="rosa-ps-top">
+  <div class="rosa-card">
+    <div class="rosa-card-h">
+      <span class="rosa-card-t">{% trans "Schedule" %}</span>
+      <div class="rosa-card-tools">
+        {% if edit_url %}
+        <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+          <i class="bi bi-pencil" aria-hidden="true"></i>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="rosa-body">
+      {% if has_schedule %}
+        <input type="hidden" data-rosa-ps-envelope value="{{ envelope }}">
+        <div data-rosa-ps-summary></div>
+        <div class="rosa-hint">{% blocktrans with tz=timezone %}All times are in the {{ tz }} time zone.{% endblocktrans %}</div>
+      {% else %}
+        <div class="v">{% trans "No power schedule set" %}</div>
+        {% if edit_url %}<div class="rosa-hint">{% trans "Use the pencil above to add one." %}</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if status %}
+  <div class="rosa-card">
+    <div class="rosa-card-h"><span class="rosa-card-t">{% trans "Status" %}</span></div>
+    <div class="rosa-body rosa-status">
+      <div>
+        <div class="k">{% trans "State" %}</div>
+        <div class="v">{% include "openshift_rosa_cluster/templates/_pill.html" with p=status.state %}{% if status.since %}<div class="rosa-hint">{% trans "since" %} {{ status.since }}</div>{% endif %}</div>
+      </div>
+      <div class="rosa-status-pair">
+        <div>
+          <div class="k">{% trans "Last applied" %}</div>
+          <div class="v">{% if status.last_applied %}{{ status.last_applied }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</div>
+        </div>
+        <div>
+          <div class="k">{% trans "Next change" %}</div>
+          <div class="v">{% if status.next %}{{ status.next }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</div>
+        </div>
+      </div>
+      <div class="rosa-status-pair">
+        <div>
+          <div class="k">{% trans "Saved node count" %}</div>
+          <div class="v">{% if status.saved_replicas is None %}<span class="rosa-muted">&mdash;</span>{% else %}{{ status.saved_replicas }}{% endif %}</div>
+        </div>
+        {% if hours %}
+        <div><div class="k">{% trans "Hours on per week" %}</div><div class="v">{{ hours.on }}</div></div>
+        <div><div class="k">{% trans "Hours off per week" %}</div><div class="v">{{ hours.off }}</div></div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="rosa-card rosa-ps-help">
+  <div class="rosa-card-h"><span class="rosa-card-t">{% trans "What the schedule does" %}</span></div>
+  <ul class="rosa-steps">
+    <li>{% trans "At an off time the virtual machines on the pool's nodes are stopped, their run strategies are saved, and the pool is scaled to zero nodes." %}</li>
+    <li>{% trans "At an on time the pool is scaled back to its saved node count and the same virtual machines are started again." %}</li>
+    <li>{% trans "Only pools with a fixed node count are scheduled; turn autoscaling off for this pool first." %}</li>
+    <li>{% trans "A manual start or stop outside hours stays until the next scheduled change." %}</li>
+  </ul>
+</div>
+</div>
+</div>
+
+{% if saved_vms %}
+<div class="rosa-flat">
+  <div class="rosa-card-h">
+    <span class="rosa-card-t">{% trans "Virtual machines to start again" %} &middot; {{ saved_vms|length }}</span>
+  </div>
+  <div class="table-responsive">
+    <table class="rosa-table">
+      <thead>
+        <tr>
+          <th>{% trans "Namespace" %}</th>
+          <th>{% trans "Virtual machine" %}</th>
+          <th>{% trans "Run strategy" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for vm in saved_vms %}
+        <tr>
+          <td class="rosa-nowrap">{{ vm.namespace }}</td>
+          <td class="rosa-nowrap">{{ vm.name }}</td>
+          <td class="rosa-nowrap">{{ vm.run_strategy|default:"&mdash;" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% endif %}

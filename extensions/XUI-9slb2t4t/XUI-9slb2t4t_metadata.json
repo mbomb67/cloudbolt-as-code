@@ -1,0 +1,24 @@
+{
+    "description": "Adds a Machine Pools tab to Red Hat OpenShift Service on AWS cluster resources and a Power Schedule tab to their machine pools, showing the pools with their schedule state and the pool's schedule, saved node count, and virtual machines to start again.",
+    "enabled": true,
+    "icon_url": "",
+    "id": "XUI-9slb2t4t",
+    "label": "Red Hat OpenShift on AWS Cluster",
+    "last_updated": "2026-12-10",
+    "maximum_version_required": "",
+    "minimum_version_required": "8.6",
+    "name": "openshift_rosa_cluster",
+    "package_contents": [
+        "__init__.py",
+        "views.py",
+        "urls.py",
+        "templates/_assets.html",
+        "templates/_alert.html",
+        "templates/_pill.html",
+        "templates/machine_pools_tab.html",
+        "templates/machine_pools_panel.html",
+        "templates/pool_schedule_tab.html",
+        "templates/pool_schedule_panel.html"
+    ],
+    "version": ""
+}

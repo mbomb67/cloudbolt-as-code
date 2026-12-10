@@ -1,0 +1,16 @@
+{
+    "action_input_default_values": [],
+    "allow_parallel_jobs": false,
+    "create_date": "2026-12-10 00:00:00.000000",
+    "dependencies": {
+        "hook": "plugins/OHK-ellx76iz"
+    },
+    "description": "Scales OpenShift machine pools to zero and back at the on and off times of each pool's power schedule, stopping and starting their virtual machines.",
+    "enabled": true,
+    "id": "RJB-8faytshv",
+    "last_run": null,
+    "last_updated": null,
+    "name": "Scale OpenShift Machine Pools on Power Schedule",
+    "schedule": "0,15,30,45 * * * *",
+    "type": "orchestration_hook"
+}

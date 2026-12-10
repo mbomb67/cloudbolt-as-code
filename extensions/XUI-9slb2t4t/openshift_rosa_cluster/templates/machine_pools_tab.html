@@ -1,0 +1,26 @@
+{% load i18n %}
+{% include "openshift_rosa_cluster/templates/_assets.html" %}
+
+<div id="rosax-machine-pools" class="rosax">
+  <div class="rosa-flat">
+    <div class="rosa-hero-top">
+      <div>
+        <div class="rosa-eyebrow"><i class="bi bi-hdd-stack-fill" aria-hidden="true"></i> {% trans "Machine Pools" %}</div>
+        <div class="rosa-title">{{ cluster_name }}</div>
+        <div class="rosa-sub">{% trans "Red Hat OpenShift Service on AWS" %}</div>
+      </div>
+      <div class="rosa-tools">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-rosa-refresh>
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {% trans "Refresh" %}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  {# The panel renders the summary card and the machine pool table #}
+  <div data-rosa-panel="machine-pools" data-rosa-src="{{ panel_url }}" data-rosa-loading="CloudBolt"></div>
+</div>
+
+<script>
+  $(function () { window.rosaxInit("rosax-machine-pools"); });
+</script>
