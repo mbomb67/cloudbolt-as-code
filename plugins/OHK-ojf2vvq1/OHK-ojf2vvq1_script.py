@@ -28,6 +28,7 @@ from common.methods import set_progress
 from shared_modules.azure_aks import (
     AKSError,
     cluster_for_resource,
+    require_running,
     stamp_cluster,
     sync_pool_sub_resources,
     version_key,
@@ -122,7 +123,8 @@ def run(job, resource, **kwargs):
 
     try:
         cluster = cluster_for_resource(resource)
-        cluster_json = cluster.get()
+        # AKS allows only start and delete on a stopped cluster.
+        cluster_json = require_running(resource, cluster)
         _, upgrades = control_plane_upgrades(cluster.upgrade_profile())
     except AKSError as exc:
         return "FAILURE", "", str(exc)

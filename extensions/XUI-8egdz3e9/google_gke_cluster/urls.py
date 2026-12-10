@@ -17,6 +17,11 @@ xui_urlpatterns = [
         name="google_gke_node_pools_panel",
     ),
     path(
+        "google-gke/<int:resource_id>/power-schedule/",
+        views.power_schedule_panel,
+        name="google_gke_power_schedule_panel",
+    ),
+    path(
         "google-gke/<int:resource_id>/workloads/",
         views.workloads_panel,
         name="google_gke_workloads_panel",

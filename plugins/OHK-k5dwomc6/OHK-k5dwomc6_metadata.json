@@ -1,0 +1,17 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-afng2znd",
+            "shared_modules/SHM-4yw92b8x"
+        ]
+    },
+    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "id": "OHK-k5dwomc6",
+    "max_retries": 0,
+    "name": "Scale GKE Node Pools on Power Schedule",
+    "resource_technologies": [],
+    "script_filename": "OHK-k5dwomc6_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

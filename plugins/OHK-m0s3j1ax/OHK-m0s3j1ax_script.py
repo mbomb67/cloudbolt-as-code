@@ -10,7 +10,10 @@ the chosen number in each of its zones.
     the chosen minimum and maximum per zone; the autoscaler then moves the
     pool into that range.
 The job waits for GKE to finish and refreshes the pool's GKE Node Pool
-sub-resource.
+sub-resource. A pool the power schedule (Scale GKE Node Pools on Power
+Schedule) holds at zero can be scaled here too: the size chosen replaces the
+one the schedule saved, and the schedule scales the pool to zero again at its
+next off time.
   https://cloud.google.com/kubernetes-engine/docs/how-to/resizing-a-cluster
   https://cloud.google.com/kubernetes-engine/docs/how-to/cluster-autoscaler
   https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/setSize
@@ -25,6 +28,8 @@ from shared_modules.gcp_gke import (
     cluster_for_resource,
     int_input,
     pool_label,
+    release_schedule_hold,
+    schedule_holds,
     text_input,
     upsert_pool_sub_resource,
 )
@@ -41,6 +46,9 @@ METHODS = [
 
 # A sanity bound on the per-zone node counts.
 MAX_NODES = 1000
+
+HELD_NOTE = (" The power schedule had this pool at zero; the size chosen now replaces the one the schedule saved, "
+             "and the schedule scales the pool to zero again at its next off time.")
 
 # Node pool statuses in which GKE takes a new operation.
 # https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools#status
@@ -82,7 +90,9 @@ def generate_options_for_gke_scale_pool(field=None, **kwargs):
         return [("", f"------ Could not list node pools: {str(exc)[:120]} ------")]
     if not pools:
         return [("", "------ This cluster has no node pools ------")]
-    return [(pool.get("name"), pool_label(pool, total_nodes=sizes.get(pool.get("name")))) for pool in pools]
+    holds = schedule_holds(resource)
+    return [(pool.get("name"), pool_label(pool, total_nodes=sizes.get(pool.get("name")),
+                                          held=holds.get(pool.get("name")))) for pool in pools]
 
 
 def generate_options_for_gke_scale_method(field=None, **kwargs):
@@ -135,6 +145,7 @@ def run(job, resource, **kwargs):
 
     autoscaling = pool.get("autoscaling") or {}
     before = describe_scale(pool)
+    held = schedule_holds(resource).get(name)
 
     # The cluster's only node pool keeps at least one node per zone, or its
     # system pods have nowhere to run.
@@ -170,10 +181,16 @@ def run(job, resource, **kwargs):
             after = describe_scale(pool)
     except GKEError as exc:
         if "did not finish within" in str(exc):
+            if held:
+                release_schedule_hold(resource, name)
             return ("WARNING", "", f"{exc} GKE carries on; run List GKE Node Pools once it finishes to "
-                    "refresh CloudBolt.")
+                    "refresh CloudBolt." + (HELD_NOTE if held else ""))
         logger.exception("GKE node pool scale failed")
         return "FAILURE", "", f"GKE refused or failed to scale node pool '{name}': {exc}"
 
+    # GKE accepted the change: what the power schedule saved for this pool is
+    # replaced by the size chosen now, so the record stops reading as held.
+    if held:
+        release_schedule_hold(resource, name)
     upsert_pool_sub_resource(resource, pool, cluster_json, cluster.pool_sizes([pool]).get(pool.get("name")))
-    return "SUCCESS", f"Node pool '{name}' now runs {after} (was {before}).", ""
+    return "SUCCESS", f"Node pool '{name}' now runs {after} (was {before})." + (HELD_NOTE if held else ""), ""

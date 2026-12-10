@@ -15,7 +15,11 @@ The cluster follows Microsoft's baseline for a shared, multi-team cluster:
   * Azure CNI Overlay with the Cilium dataplane, which also enforces the
     namespace NetworkPolicies the namespace blueprint applies
   * automatic upgrades on the chosen channel and weekly node image updates
-  * OIDC issuer and workload identity enabled
+  * OIDC issuer and workload identity enabled, and the Azure Disk, Azure
+    Files and snapshot CSI drivers set on, which stand in for the default
+    add-ons of the AWS EKS blueprint (shared_modules/azure_aks,
+    baseline_properties). CoreDNS, Metrics Server, node problem detector and
+    node auto-repair are AKS managed and need no setting.
 Local accounts stay enabled because CloudBolt reaches the API server with
 the cluster's admin credential.
   https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/create-or-update
@@ -23,6 +27,8 @@ the cluster's admin credential.
   https://learn.microsoft.com/en-us/azure/aks/azure-cni-powered-by-cilium
   https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-cluster
   https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image
+  https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster
+  https://learn.microsoft.com/en-us/azure/aks/csi-storage-drivers
   https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/containers/aks/baseline-aks
 
 Entitled CloudBolt Groups, when chosen, are entitled to the per-cluster
@@ -45,6 +51,8 @@ from shared_modules.azure_aks import (
     CLUSTER_NAME_RE,
     add_environment_groups,
     assignable_groups,
+    baseline_properties,
+    baseline_rows,
     azure_environments_for_group,
     ensure_cluster_fields,
     environment_node_sizes,
@@ -57,6 +65,7 @@ from shared_modules.azure_aks import (
     register_orchestrator,
     resolve_group,
     stamp_cluster,
+    stamp_default_storage_class,
     sync_pool_sub_resources,
 )
 from utilities.logger import ThreadLogger
@@ -233,9 +242,10 @@ def cluster_body(resource, env, name, version, tier, node_size, node_count, max_
             # https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-cluster
             # https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image
             "autoUpgradeProfile": {"upgradeChannel": channel, "nodeOSUpgradeChannel": "NodeImage"},
+            # The OIDC issuer, workload identity and the storage drivers.
             # https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster
-            "oidcIssuerProfile": {"enabled": True},
-            "securityProfile": {"workloadIdentity": {"enabled": True}},
+            # https://learn.microsoft.com/en-us/azure/aks/csi-storage-drivers
+            **baseline_properties(),
         },
     }
 
@@ -356,6 +366,27 @@ def run(job, resource, **kwargs):
         return ("FAILURE", "", f"The cluster was created, but CloudBolt could not register it as a "
                 f"container orchestrator: {exc}")
     set_progress(f"Registered container orchestrator '{orchestrator.name}' and environment '{cluster_env.name}'.")
+
+    # ---- Baseline ------------------------------------------------------------
+    # The default StorageClass is read through the orchestrator just registered.
+    # A class that cannot be read yet is a note, never a failure: the build
+    # item is done, and Apply AKS Cluster Baseline reads it later.
+    stamp_default_storage_class(resource)
+    for row in baseline_rows(created, resource):
+        set_progress(f"Baseline: {row['label']}: {row['state']} ({row['detail']})")
+
+    # ---- Power schedule chosen on the order form -----------------------------
+    # It becomes the resource's own power schedule, which the recurring job
+    # Stop and Start AKS Clusters on Power Schedule follows. The import sits
+    # inside the guard so a missing or broken module can never fail the build.
+    try:
+        from shared_modules import cluster_power_schedule
+
+        schedule_note = cluster_power_schedule.apply_ordered_power_schedule(resource, progress=set_progress)
+        if schedule_note:
+            set_progress(schedule_note)
+    except Exception as exc:  # noqa: BLE001
+        set_progress(f"The ordered power schedule was not applied: {exc}. Set it on the Power Schedule tab.")
 
     # ---- Groups that may order namespaces on the cluster -------------------
     ready = f"AKS cluster '{name}' is ready (Kubernetes {created['properties'].get('currentKubernetesVersion')})."

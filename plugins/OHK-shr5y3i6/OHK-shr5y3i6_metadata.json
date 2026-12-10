@@ -481,7 +481,8 @@
     ],
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-4yw92b8x"
+            "shared_modules/SHM-4yw92b8x",
+            "shared_modules/SHM-uvuwh2u4"
         ]
     },
     "description": "Creates a GKE Standard cluster with Dataplane V2, Workload Identity Federation, and a release channel, registers it as a CloudBolt Kubernetes container orchestrator, and records its node pools.",

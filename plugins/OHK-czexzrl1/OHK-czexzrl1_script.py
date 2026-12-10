@@ -15,6 +15,7 @@ from shared_modules.azure_aks import (
     AKSError,
     NODE_POOL_NAME_RE,
     cluster_for_resource,
+    require_running,
     pool_label,
     remove_pool_sub_resource,
 )
@@ -72,6 +73,8 @@ def run(job, resource, **kwargs):
 
     try:
         cluster = cluster_for_resource(resource)
+        # AKS allows only start and delete on a stopped cluster.
+        require_running(resource, cluster)
         pools = cluster.list_pools()
     except AKSError as exc:
         return "FAILURE", "", str(exc)

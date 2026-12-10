@@ -30,6 +30,7 @@ from common.methods import set_progress
 from shared_modules.aks_namespace import (
     CF_PREFIX,
     AccessError,
+    access_context,
     change_tier,
     ensure_custom_fields,
     get_tier,
@@ -113,6 +114,11 @@ def run(job, resource=None, **kwargs):
 
     if reason:
         set_progress(f"Reason for change: {reason}")
+    # Fail before any Kubernetes call when the cluster is stopped.
+    try:
+        access_context(resource, running=True)
+    except AccessError as exc:
+        return "FAILURE", "", f"Cannot change the quota on '{namespace}': {exc}"
     _log_usage(resource, namespace)
 
     set_progress(
