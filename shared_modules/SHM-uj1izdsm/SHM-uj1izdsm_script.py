@@ -584,6 +584,24 @@ def list_nodegroups(client, cluster):
     return sorted(names)
 
 
+def cluster_and_nodegroup(resource):
+    """
+    (cluster resource, node group name or None) for an action's resource. An
+    action started on a node group's own page receives the eks_nodegroup
+    sub-resource, which has none of the cluster's parameters; its cluster is
+    the parent, and the node group is the one the action was started on.
+    """
+    resource_type = getattr(resource, "resource_type", None)
+    parent = getattr(resource, "parent_resource", None)
+    if (
+        resource_type is not None
+        and resource_type.name == NODEGROUP_RESOURCE_TYPE
+        and parent is not None
+    ):
+        return parent, resource.name
+    return resource, None
+
+
 def nodegroup_subresource(cluster_resource, nodegroup_name):
     """The cluster's ACTIVE eks_nodegroup sub-resource with this node group's name, or None."""
     return Resource.objects.filter(

@@ -104,7 +104,12 @@ from utilities.decorators import dialog_view
 from utilities.logger import ThreadLogger
 from utilities.permissions import resource_action_permitted
 
-from xui.aws_eks_cluster.forms import AddGroupsForm, ScaleNodegroupForm, UpgradeAddonForm
+from xui.aws_eks_cluster.forms import (
+    AddGroupsForm,
+    NodegroupPolicyForm,
+    ScaleNodegroupForm,
+    UpgradeAddonForm,
+)
 
 logger = ThreadLogger(__name__)
 
@@ -752,6 +757,7 @@ def _asg_counts(resource, asg_names, warnings):
 # A node group's power schedule policy lives on its eks_nodegroup sub-resource
 # (eks_nodegroups.nodegroup_policies); only this value changes how the page looks.
 POLICY_ALWAYS_ON = "always_on"
+POLICY_FOLLOW = "follow"
 
 
 def _nodegroup_policies(resource):
@@ -800,13 +806,16 @@ def _nodegroups_context(resource, profile):
         client.describe_nodegroup(clusterName=name, nodegroupName=nodegroup_name)["nodegroup"]
         for nodegroup_name in sorted(_paginate(client.list_nodegroups, "nodegroups", clusterName=name))
     ]
-    tracked = set(
-        Resource.objects.filter(
+    # Node group name -> its eks_nodegroup sub-resource, whose page carries
+    # the node group's parameters, jobs and history.
+    tracked = {
+        sub.name: sub
+        for sub in Resource.objects.filter(
             parent_resource=resource,
             resource_type__name=NODEGROUP_RESOURCE_TYPE,
             lifecycle="ACTIVE",
-        ).values_list("name", flat=True)
-    )
+        )
+    }
 
     def asg_names(group):
         return [a["name"] for a in (group.get("resources") or {}).get("autoScalingGroups", []) or [] if a.get("name")]
@@ -815,6 +824,7 @@ def _nodegroups_context(resource, profile):
     policies = _nodegroup_policies(resource)
     can_scale = _action_for(profile, resource, ACTION_SCALE_NODEGROUP) is not None
     can_delete = _action_for(profile, resource, ACTION_DELETE_NODEGROUP) is not None
+    can_set_policy = _action_for(profile, resource, ACTION_SET_NODEGROUP_POLICY) is not None
     # CloudBolt's own dialog: the action's dropdown lists every node group
     # and target, so one URL serves every row.
     upgrade_url = _action_url(profile, resource, ACTION_UPGRADE_NODEGROUP)
@@ -850,11 +860,20 @@ def _nodegroups_context(resource, profile):
             "nodes": nodes,
             "issues": _issues(group.get("health")),
             "tracked": nodegroup_name in tracked,
+            "resource_url": (
+                tracked[nodegroup_name].get_absolute_url() if nodegroup_name in tracked else ""
+            ),
             "always_on": policies.get(nodegroup_name) == POLICY_ALWAYS_ON,
             "upgrade_url": upgrade_url if group.get("amiType") != CUSTOM_AMI_TYPE else "",
             "scale_url": (
                 reverse("aws_eks_scale_nodegroup", args=[resource.id, nodegroup_name])
                 if can_scale and valid_name else ""
+            ),
+            # The policy is stored on the sub-resource, so an unsynced node
+            # group has nowhere to keep one.
+            "policy_url": (
+                reverse("aws_eks_set_nodegroup_policy", args=[resource.id, nodegroup_name])
+                if can_set_policy and valid_name and nodegroup_name in tracked else ""
             ),
             "delete_url": (
                 reverse("aws_eks_delete_nodegroup", args=[resource.id, nodegroup_name])
@@ -1989,6 +2008,65 @@ def scale_nodegroup(request, resource_id, nodegroup_name):
         "action_url": reverse("aws_eks_scale_nodegroup", args=[resource.id, nodegroup_name]),
         "use_ajax": True,
         "submit": "Scale",
+    }
+
+
+@dialog_view
+def set_nodegroup_policy(request, resource_id, nodegroup_name):
+    """Choose whether the cluster's power schedule scales a node group down,
+    through the Set AWS EKS Nodegroup Power Schedule Policy action."""
+    title = "Power schedule for node group {}".format(nodegroup_name)
+    resource, profile, action, refusal = _dialog_guard(
+        request, resource_id, nodegroup_name, title, ACTION_SET_NODEGROUP_POLICY
+    )
+    if refusal:
+        return refusal
+    tracked = Resource.objects.filter(
+        parent_resource=resource,
+        resource_type__name=NODEGROUP_RESOURCE_TYPE,
+        name=nodegroup_name,
+        lifecycle="ACTIVE",
+    ).exists()
+    if not tracked:
+        return _dialog_message(
+            title,
+            "CloudBolt has no eks_nodegroup sub-resource for this node group, which is where "
+            "the policy is kept. Use Sync from AWS (List AWS EKS Nodegroup) first, then set it.",
+        )
+
+    current = _nodegroup_policies(resource).get(nodegroup_name) or POLICY_FOLLOW
+    initial = {"power_schedule_policy": current}
+    if request.method == "POST":
+        form = NodegroupPolicyForm(request.POST, initial=initial)
+        if form.is_valid():
+            values = {
+                "nodegroup_name": nodegroup_name,
+                "power_schedule_policy": form.cleaned_data["power_schedule_policy"],
+            }
+            _run_action(
+                request, profile, resource, action, values,
+                "Setting the power schedule policy of node group {}".format(nodegroup_name),
+            )
+            return _redirect_back(request, resource)
+    else:
+        form = NodegroupPolicyForm(initial=initial)
+
+    content = format_html(
+        "<p>Node group <b>{}</b> is set to <b>{}</b>. Follow cluster schedule takes effect at "
+        "the next scheduled off; Always on restores the node group at once when the schedule "
+        "is holding it at zero. The change runs as a CloudBolt job through the <b>{}</b> "
+        "action.</p>",
+        nodegroup_name,
+        "Always on" if current == POLICY_ALWAYS_ON else "Follow cluster schedule",
+        action.label,
+    )
+    return {
+        "title": title,
+        "content": content,
+        "form": form,
+        "action_url": reverse("aws_eks_set_nodegroup_policy", args=[resource.id, nodegroup_name]),
+        "use_ajax": True,
+        "submit": "Save",
     }
 
 

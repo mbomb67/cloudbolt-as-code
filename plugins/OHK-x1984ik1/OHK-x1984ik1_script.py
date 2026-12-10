@@ -19,6 +19,23 @@ from utilities.logger import ThreadLogger
 logger = ThreadLogger(__name__)
 
 
+def cluster_and_nodegroup(resource):
+    """
+    (cluster resource, node group name or None). An action started on a node
+    group's own page receives the eks_nodegroup sub-resource; its cluster is
+    the parent.
+    """
+    resource_type = getattr(resource, "resource_type", None)
+    parent = getattr(resource, "parent_resource", None)
+    if (
+        resource_type is not None
+        and resource_type.name == "eks_nodegroup"
+        and parent is not None
+    ):
+        return parent, resource.name
+    return resource, None
+
+
 def get_eks_client(resource):
     """
     EKS client for the cluster's account and region: the environment the
@@ -67,11 +84,14 @@ def generate_options_for_nodegroup_name(server=None, **kwargs):
     if resource is None:
         return []
 
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
     client = get_eks_client(resource)
     cluster = cluster_name(resource)
 
     options = []
     for name in list_nodegroups(client, cluster):
+        if only_nodegroup is not None and name != only_nodegroup:
+            continue
         nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)[
             "nodegroup"
         ]
@@ -107,6 +127,15 @@ def run(job, resource, **kwargs):
             "",
             f"Desired nodes ({desired_size}) must be between minimum ({min_size}) "
             f"and maximum ({max_size}).",
+        )
+
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
+    if only_nodegroup is not None and nodegroup_name != only_nodegroup:
+        return (
+            "FAILURE",
+            "",
+            f"This action was started on node group {only_nodegroup}, so it cannot "
+            f"scale {nodegroup_name}.",
         )
 
     client = get_eks_client(resource)

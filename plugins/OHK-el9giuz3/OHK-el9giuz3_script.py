@@ -61,6 +61,23 @@ def version_key(version):
     return tuple(int(part) for part in str(version).split("."))
 
 
+def cluster_and_nodegroup(resource):
+    """
+    (cluster resource, node group name or None). An action started on a node
+    group's own page receives the eks_nodegroup sub-resource; its cluster is
+    the parent.
+    """
+    resource_type = getattr(resource, "resource_type", None)
+    parent = getattr(resource, "parent_resource", None)
+    if (
+        resource_type is not None
+        and resource_type.name == NODEGROUP_RESOURCE_TYPE
+        and parent is not None
+    ):
+        return parent, resource.name
+    return resource, None
+
+
 def get_eks_client(resource):
     """
     EKS client for the cluster's account and region: the environment the
@@ -152,12 +169,15 @@ def generate_options_for_nodegroup_upgrade(server=None, **kwargs):
     if resource is None:
         return []
 
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
     client = get_eks_client(resource)
     cluster = cluster_name(resource)
     control_plane = cluster_version(client, cluster)
 
     options = []
     for name in list_nodegroups(client, cluster):
+        if only_nodegroup is not None and name != only_nodegroup:
+            continue
         nodegroup = describe_nodegroup(client, cluster, name)
         version = nodegroup.get("version") or ""
         release = nodegroup.get("releaseVersion") or "unknown release"
@@ -234,6 +254,15 @@ def run(job, resource, **kwargs):
             "EKS cannot update its Kubernetes version or AMI release directly: build a "
             "new AMI, publish a new launch template version with it, and update the node "
             "group to that launch template version.",
+        )
+
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
+    if only_nodegroup is not None and nodegroup_name != only_nodegroup:
+        return (
+            "FAILURE",
+            "",
+            f"This action was started on node group {only_nodegroup}, so it cannot "
+            f"update {nodegroup_name}.",
         )
 
     ensure_custom_fields()
