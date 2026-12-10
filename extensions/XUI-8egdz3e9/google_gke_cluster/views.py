@@ -111,6 +111,8 @@ TEMPLATES = "google_gke_cluster/templates/"
 # modules, imported lazily by _gke() and _gke_namespace().
 SHARED_MODULE = "shared_modules.gcp_gke"
 NAMESPACE_MODULE = "shared_modules.gke_namespace"
+# Holds the node pool power schedule policy (follow or always_on); SHM-uvuwh2u4.
+POLICY_MODULE = "shared_modules.cluster_power_schedule"
 
 # Viewing the tabs needs VIEW_PERMISSION on the resource. Every button maps
 # to a resource action and is shown only when resource_action_permitted
@@ -775,6 +777,22 @@ def _schedule_held(resource):
         return {}
 
 
+def _pool_policies(resource):
+    """(names of the node pools with a GKE Node Pool sub-resource, the subset whose
+    power schedule policy is always_on). Database only; ([], set()) when the
+    cluster_power_schedule module (SHM-uvuwh2u4) is not synced or cannot be read."""
+    try:
+        policy = importlib.import_module(POLICY_MODULE)
+        subs = list(_gke().pool_sub_resources(resource))
+        return (
+            sorted(sub.name for sub in subs),
+            {sub.name for sub in subs if policy.pool_policy(sub) == policy.POLICY_ALWAYS_ON},
+        )
+    except Exception:
+        logger.warning("Node pool power schedule policies unavailable for resource %s", resource.id, exc_info=True)
+        return [], set()
+
+
 def _node_pools_context(resource, profile):
     gke = _gke()
     cluster = gke.cluster_for_resource(resource)
@@ -810,6 +828,7 @@ def _node_pools_context(resource, profile):
     delete_url = _action_url(profile, resource, ACTION_DELETE_POOL)
 
     held = _schedule_held(resource)
+    always_on = _pool_policies(resource)[1]
 
     rows = []
     for pool in pools:
@@ -847,6 +866,7 @@ def _node_pools_context(resource, profile):
             "tracked": name in tracked,
             "scheduled_off": name in held,
             "held_text": held.get(name, ""),
+            "always_on": name in always_on,
             "console_url": gke.node_pool_console_url(cluster.project, location, cluster.name, name),
             "scale_url": (
                 reverse("google_gke_scale_node_pool", args=[resource.id, name])
@@ -1308,8 +1328,22 @@ def _power_schedule_context(resource, profile):
             }
         hours = _schedule_hours(resource)
 
+    # Pools that stay on in off hours; when there are pools and all of them do,
+    # a schedule has no effect on this cluster.
+    pool_names, always_on = _pool_policies(resource)
+    all_always_on = False
+    if has_schedule and always_on:
+        # A pool without a sub-resource follows the schedule, so the live pool
+        # list decides; when it cannot be read, no notice is shown.
+        try:
+            live = [p.get("name") for p in _gke().cluster_for_resource(resource).list_pools()]
+            all_always_on = bool(live) and all(name in always_on for name in live)
+        except Exception:
+            logger.warning("Node pool list unavailable for resource %s", resource.id, exc_info=True)
     return {
         "has_schedule": has_schedule,
+        "always_on": sorted(always_on),
+        "all_always_on": all_always_on,
         "timezone": tz_name,
         "envelope": envelope,
         "edit_url": edit_url,

@@ -28,6 +28,7 @@
       <tr data-eks-row>
         <td>
           {{ r.name }}
+          {% if r.always_on %}<span class="eks-tag" title="{% trans 'The power schedule never scales this node group down' %}">{% trans "Always on" %}</span>{% endif %}
           {% if not r.tracked %}<span class="eks-tag eks-tag-warn" title="{% trans 'No eks_nodegroup sub-resource; use Sync from AWS' %}">{% trans "not synced" %}</span>{% endif %}
           <div class="eks-hint">{{ r.capacity_type }}{% if r.disk_size %} &middot; {{ r.disk_size }} GiB{% endif %}{% if r.created %} &middot; {% trans "created" %} {{ r.created }}{% endif %}</div>
         </td>

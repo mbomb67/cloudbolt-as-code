@@ -1,6 +1,6 @@
 # Stop and Start AKS Clusters on Power Schedule
 
-Recurring job that makes an Azure AKS cluster follow CloudBolt's power schedule. At a scheduled off time it stops the cluster; at the next scheduled on time it starts it.
+Recurring job that makes an Azure AKS cluster follow CloudBolt's power schedule. At a scheduled off time it stops the cluster, or only the node pools that follow the schedule when a User pool is always on; at the next scheduled on time it starts them again.
 
 ## Contents
 | Role | ID | Name |
@@ -16,6 +16,9 @@ Schedule: `0,15,30,45 * * * *` (every 15 minutes). `allow_parallel_jobs` is fals
 
 ## Notes
 - Acts once per scheduled transition. A change is applied when its scheduled time passed within the last 60 minutes and has not been applied yet, so a missed run or an Azure error is retried on the next run. A schedule saved at 5:30 PM with a 5:00 PM off stops the cluster on the next run; saved after 6:00 PM it waits for the next day.
+- Node pool policy: each AKS Node Pool has a policy, Follow cluster schedule (the default, also when unset) or Always on, set with Set AKS Node Pool Power Schedule Policy (RSA-zt8khwrw) or when adding a pool. When every pool follows, an off stops the whole cluster. When at least one User pool is always on, the cluster keeps running and the job stops only the User pools that follow, one at a time (`aks_schedule_state` is `pools_off`, `pools_stopping` or `pools_starting`); the next on starts the pools it stopped. System pools cannot be stopped, so they stay up in that mode, and an Always on System pool does not switch modes: on AKS, keeping something up needs an always-on User pool.
+- A pool made Always on while the schedule has it stopped is started on the next run if the cluster runs. While the whole cluster is stopped a policy change takes effect at the next scheduled off. A pool operation still running at the end of the run is followed up on the next one; AKS runs one operation per pool, so pools are changed one after another.
+- A cluster with node auto-provisioning cannot stop node pools, so a scheduled off that would stop pools is reported as an error and skipped. Stopped pools are recorded in `aks_schedule_saved_sizes` (`stopped: true`). See https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools.
 - A manual start stays until the next scheduled off. A manual stop is undone by the next scheduled on.
 - A schedule with only off times stops the cluster and never starts it; one with only on times never stops it.
 - Every due cluster's request is sent first, then one shared wait (8 minutes) covers them all. A cluster still stopping or starting is followed up on the next run, even when its 60 minutes have passed.

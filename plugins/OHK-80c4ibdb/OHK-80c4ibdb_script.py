@@ -23,7 +23,9 @@ from shared_modules.azure_aks import (
     cluster_for_resource,
     require_running,
     pool_label,
+    pool_is_stopped,
     pool_values,
+    stopped_pool_message,
     upsert_pool_sub_resource,
 )
 from utilities.logger import ThreadLogger
@@ -142,6 +144,12 @@ def run(job, resource, **kwargs):
                 "Node Pools to refresh CloudBolt.")
 
     props = pool.get("properties") or {}
+    # AKS documents upgrading a stopped node pool, not scaling it, and warns against changing its
+    # instances while it is stopped, so a stopped pool is refused here.
+    # https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+    if pool_is_stopped(pool):
+        return ("FAILURE", "", stopped_pool_message(resource, name)
+                or f"Node pool '{name}' is stopped; start it in Azure before scaling it.")
     state = str(props.get("provisioningState") or "")
     if state.lower() not in SETTLED_STATES:
         return ("FAILURE", "", f"Node pool '{name}' is {state or 'busy'}; AKS runs one operation on a node "

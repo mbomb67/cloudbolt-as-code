@@ -98,6 +98,25 @@
             "show_on_servers": false,
             "type": "BOOL",
             "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Follow cluster schedule scales the pool to zero at the cluster's scheduled off; Always on never scales it down. Default: Follow cluster schedule.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-ssyk7i1h",
+            "label": "Power Schedule Policy",
+            "name": "gke_new_pool_policy",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
         }
     ],
     "action_inputs_sequence": [
@@ -105,16 +124,18 @@
         "gke_new_pool_machine_type",
         "gke_new_pool_node_count",
         "gke_new_pool_max_count",
-        "gke_new_pool_spot"
+        "gke_new_pool_spot",
+        "gke_new_pool_policy"
     ],
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-4yw92b8x"
+            "shared_modules/SHM-4yw92b8x",
+            "shared_modules/SHM-uvuwh2u4"
         ]
     },
-    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled or on Spot VMs, and records it as a GKE Node Pool sub-resource.",
+    "description": "Adds a node pool on the control plane's version to the GKE cluster, optionally autoscaled, on Spot VMs, or exempt from the power schedule, and records it as a GKE Node Pool sub-resource.",
     "id": "OHK-aaltlvmb",
-    "last_updated": "2026-10-21",
+    "last_updated": "2026-12-10",
     "max_retries": 0,
     "name": "Add GKE Node Pool",
     "resource_technologies": [],

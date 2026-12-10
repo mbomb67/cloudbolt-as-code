@@ -10,9 +10,18 @@ control resources job only powers servers, so it never touches these clusters.
 AKS stops and starts the whole cluster with one request each, so there is
 nothing to scale: the control plane and every node are deallocated and come
 back with their state.
+
+A node pool can instead be marked always on (policy on its AKS Node Pool
+sub-resource). When a User pool is always on, a scheduled off keeps the
+cluster running and stops only the User pools that follow, one at a time;
+System pools cannot be stopped. The next on starts the pools the schedule
+stopped, and a pool made always on is started at once. A pool operation that
+is still running at the end of the run is followed up by the next one.
   https://learn.microsoft.com/en-us/azure/aks/start-stop-cluster
+  https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
   https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/stop
   https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/start
+  https://learn.microsoft.com/en-us/rest/api/aks/agent-pools/create-or-update
 """
 
 import time
@@ -62,12 +71,14 @@ def run(job=None, logger=None, **kwargs):
                 f"Cluster {name}: scheduled {result['action']} ({result['boundary']}): "
                 f"{len(result['changed'])} changed, {len(result['skipped'])} already in state, "
                 f"{len(result['waiting'])} waiting, {len(result['errors'])} error(s)"
+                + (f"; node pools: {', '.join(result['notes'])}" if result["notes"] else "")
             )
         failures.extend(result["errors"])
         waiting.extend(result["waiting"])
         if result["changed"]:
             # A follow-up of an earlier stop or start has no scheduled action of its own this run.
-            acted.append(f"{name} {result['action'] if result['action'] != 'none' else 'stop or start finished'}")
+            what = result["action"] if result["action"] != "none" else "stop or start finished"
+            acted.append(f"{name} {what}" + (f" ({', '.join(result['notes'])})" if result["notes"] else ""))
 
     summary = (
         f"{len(clusters)} cluster(s) with a power schedule checked; "

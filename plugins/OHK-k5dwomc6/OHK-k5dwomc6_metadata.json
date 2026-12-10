@@ -5,7 +5,7 @@
             "shared_modules/SHM-4yw92b8x"
         ]
     },
-    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "description": "Scales the node pools of every active GKE cluster to zero at its power schedule's off times and restores their sizes at its on times, leaving always-on pools running.",
     "id": "OHK-k5dwomc6",
     "max_retries": 0,
     "name": "Scale GKE Node Pools on Power Schedule",

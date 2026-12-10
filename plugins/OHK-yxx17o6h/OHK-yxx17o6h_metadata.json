@@ -4,7 +4,7 @@
             "shared_modules/SHM-ptvp0km4"
         ]
     },
-    "description": "Stops every active AKS cluster at its power schedule's off times and starts it at its on times.",
+    "description": "Stops every active AKS cluster, or only its node pools that follow the schedule when a User pool is always on, at its power schedule's off times and starts them at its on times.",
     "id": "OHK-yxx17o6h",
     "last_updated": "2026-12-09",
     "max_retries": 0,

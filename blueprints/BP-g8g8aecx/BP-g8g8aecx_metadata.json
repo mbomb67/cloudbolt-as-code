@@ -132,6 +132,13 @@
         },
         {
             "dependencies": {
+                "resource_action": "resource_actions/RSA-nib6yl59"
+            },
+            "enabled": true,
+            "label": "Set GKE Node Pool Power Schedule Policy"
+        },
+        {
+            "dependencies": {
                 "resource_action": "resource_actions/RSA-gpa7ywnn"
             },
             "enabled": true,
