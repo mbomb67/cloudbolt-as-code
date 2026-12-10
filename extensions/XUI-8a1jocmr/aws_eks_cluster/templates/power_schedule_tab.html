@@ -28,6 +28,8 @@
     {% trans 'No power schedule set' as l_empty %}{% trans 'hrs/week' as l_hrs %}
     {% trans 'block' as l_block %}{% trans 'blocks' as l_blocks %}
     {% trans 'The weekly summary is not available on this CloudBolt version.' as l_na %}
+    {% trans 'Measured' as l_measured %}{% trans 'Projected' as l_projected %}
+    {% trans 'The chart is not available on this CloudBolt version.' as l_nochart %}
     var dayLabels = [
       "{{ d0|escapejs }}", "{{ d1|escapejs }}", "{{ d2|escapejs }}", "{{ d3|escapejs }}",
       "{{ d4|escapejs }}", "{{ d5|escapejs }}", "{{ d6|escapejs }}"
@@ -51,7 +53,91 @@
       }
       host.innerHTML = c2.powerSchedule.summarize(input.value || "", { dayLabels: dayLabels, labels: uiLabels });
     }
+    // Cumulative savings, drawn with the ECharts build every CloudBolt page
+    // carries (in c2.min.js, with the cloudbolt-light and cloudbolt-dark
+    // themes). One measure in one hue: measured is a solid line over a light
+    // fill, the projection the same line dashed. The points come from the
+    // panel as JSON each time it (re)loads.
+    var savingsChart = null;
+    var savingsWatch = null;
+    function drawSavings() {
+      var host = document.querySelector("#eksx-power-schedule [data-eks-ps-chart]");
+      var source = document.getElementById("eksx-ps-savings-data");
+      if (savingsWatch) { savingsWatch.disconnect(); savingsWatch = null; }
+      if (savingsChart) { savingsChart.dispose(); savingsChart = null; }
+      if (!host || !source) { return; }
+      if (!window.echarts) {
+        host.classList.add("eks-empty");
+        host.style.height = "auto";
+        host.textContent = "{{ l_nochart|escapejs }}";
+        return;
+      }
+      var data = JSON.parse(source.textContent);
+      var dark = document.documentElement.getAttribute("data-bs-theme") === "dark";
+      var blue = dark ? "#3987e5" : "#2a78d6";
+      var measuredName = "{{ l_measured|escapejs }}";
+      var projectedName = "{{ l_projected|escapejs }}";
+      function money(value, digits) {
+        return new Intl.NumberFormat(undefined, {
+          style: "currency", currency: data.currency,
+          minimumFractionDigits: digits, maximumFractionDigits: digits
+        }).format(value);
+      }
+      // Whole amounts on the axis unless the whole chart is under ten.
+      function axisMoney(value) { return money(value, Number.isInteger(value) ? 0 : 2); }
+      // A point's x is a date like 2026-12-10. Built from its parts so it is
+      // that day in the browser's zone (new Date("2026-12-10") is UTC midnight).
+      function day(value) {
+        var parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+        var when = parts ? new Date(+parts[1], +parts[2] - 1, +parts[3]) : new Date(value);
+        return when.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+      }
+      function line(name, points, dashed) {
+        return {
+          // No point markers, so the legend shows a plain solid and a plain
+          // dashed line; a single point has no line and needs its marker.
+          name: name, type: "line", data: points, symbol: points.length < 2 ? "circle" : "none", symbolSize: 8,
+          lineStyle: { width: 2, color: blue, type: dashed ? "dashed" : "solid" },
+          itemStyle: { color: blue },
+          areaStyle: dashed ? undefined : { color: blue, opacity: 0.1 },
+          emphasis: { disabled: true }
+        };
+      }
+      var series = [line(measuredName, data.measured, false), line(projectedName, data.projected, true)]
+        .filter(function (item) { return item.data.length; });
+      savingsChart = echarts.init(host, dark ? "cloudbolt-dark" : "cloudbolt-light");
+      savingsChart.setOption({
+        animation: false,
+        backgroundColor: "transparent",
+        grid: { left: 12, right: 20, top: 16, bottom: 40, containLabel: true },
+        // Only the lines that have points are named; the legend draws each as
+        // its line alone (no marker), so solid and dashed read apart.
+        legend: {
+          bottom: 0, selectedMode: false, itemWidth: 28, itemStyle: { opacity: 0 },
+          data: series.map(function (item) { return item.name; })
+        },
+        tooltip: {
+          trigger: "axis",
+          formatter: function (rows) {
+            // Today carries both lines at the same amount: name it once.
+            var measured = rows.filter(function (row) { return row.seriesName === measuredName; });
+            var shown = measured.length ? measured : rows;
+            return "<b>" + day(shown[0].value[0]) + "</b><br>" + shown.map(function (row) {
+              return row.seriesName + ": <b>" + money(row.value[1], 2) + "</b>";
+            }).join("<br>");
+          }
+        },
+        xAxis: { type: "time" },
+        yAxis: { type: "value", min: 0, axisLabel: { formatter: axisMoney } },
+        series: series
+      });
+      if (window.ResizeObserver) {
+        savingsWatch = new ResizeObserver(function () { if (savingsChart) { savingsChart.resize(); } });
+        savingsWatch.observe(host);
+      }
+    }
     $("#eksx-power-schedule").on("eksx:loaded", render);
+    $("#eksx-power-schedule").on("eksx:loaded", drawSavings);
     window.eksxInit("eksx-power-schedule");
   });
 </script>

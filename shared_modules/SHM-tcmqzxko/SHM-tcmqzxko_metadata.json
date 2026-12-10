@@ -1,0 +1,12 @@
+{
+    "description": "Keeps the ledger of node-hours a power schedule turned off and what they would have cost, and reads it back as totals, a cumulative series and a projection.",
+    "id": "SHM-tcmqzxko",
+    "label": "Power Schedule Savings",
+    "max_retries": 0,
+    "module_name": "power_schedule_savings",
+    "name": "power_schedule_savings",
+    "resource_technologies": [],
+    "script_filename": "SHM-tcmqzxko_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

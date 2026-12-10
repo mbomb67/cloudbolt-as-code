@@ -1,5 +1,10 @@
 {
-    "description": "Creates managed node groups on AWS EKS clusters and records them as cluster sub-resources, for the AWS EKS blueprint's Create Node Group build item and Add AWS EKS Nodegroup action.",
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-tcmqzxko"
+        ]
+    },
+    "description": "Creates and scales managed node groups on AWS EKS clusters, records them as cluster sub-resources, and applies each cluster's power schedule while recording what it saves.",
     "id": "SHM-uj1izdsm",
     "label": "EKS Node Groups",
     "max_retries": 0,

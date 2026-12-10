@@ -1602,6 +1602,116 @@ def _schedule_hours(resource):
     return {"on": _hours_text(hours_on), "off": _hours_text(MINUTES_PER_WEEK / 60.0 - hours_on)}
 
 
+def _savings_report(resource):
+    """The eks_nodegroups module's savings_report dict, or None when the
+    module (or the function, on an older copy) is not on this CloudBolt or
+    the ledger could not be read."""
+    try:
+        from shared_modules.eks_nodegroups import savings_report
+    except ImportError:
+        return None
+    except Exception:
+        logger.warning("The eks_nodegroups shared module could not be imported", exc_info=True)
+        return None
+    try:
+        report = savings_report(resource)
+    except Exception:
+        logger.exception("Power schedule savings failed for resource %s", resource.id)
+        return None
+    return report if report and report.get("available") else None
+
+
+def _money(value):
+    return "${:,.2f}".format(value or 0)
+
+
+def _count(value, one, many):
+    return "{:,} {}".format(value, one if value == 1 else many)
+
+
+SAVINGS_GROUPS_FROM = {
+    "held": "the node groups the schedule holds at zero",
+    "last_off": "the node group sizes at the last scheduled off",
+    "live": "the node groups running now",
+}
+
+
+def _savings_context(resource, has_schedule, hours):
+    """What the Savings card shows, or None when there is nothing to show:
+    no ledger support on this CloudBolt, or no schedule and no history.
+    Amounts are US dollars, the currency of AWS's price list."""
+    report = _savings_report(resource)
+    if report is None:
+        return None
+    has_history = bool(report["series"]) or report["amount"] > 0
+    if not has_schedule and not has_history:
+        return None
+
+    groups = report["groups"]
+    sources = {g["source"] for g in groups if g.get("source")}
+    basis = []
+    if "override" in sources:
+        basis.append("the node rates set on this cluster")
+    if "list" in sources or not sources:
+        basis.append("the AWS on-demand list price")
+    if "spot" in sources:
+        basis.append("the Spot price when the nodes were turned off")
+    prices = sorted({
+        "{} {}/h".format(g["type"] or "any instance type", "${:,.4f}".format(g["rate"]).rstrip("0").rstrip("."))
+        for g in groups if g.get("rate") is not None
+    })
+
+    since = ""
+    try:
+        first = datetime.strptime(report["first_day"], "%Y-%m-%d")
+        since = "{} {}, {}".format(first.strftime("%b"), first.day, first.year)
+    except (TypeError, ValueError):
+        pass
+    node_hours = int(round(report["node_hours"]))
+    saved_hint = ""
+    if node_hours and since:
+        saved_hint = "{} off since {}".format(_count(node_hours, "node-hour", "node-hours"), since)
+
+    nodes = sum(g["nodes"] for g in groups if g.get("rate") is not None)
+    projected_hint = ""
+    projected_from = ""
+    if report["projected"] and nodes and hours and hours.get("off") not in (None, "—"):
+        projected_hint = "{} off {} hours a week".format(_count(nodes, "node", "nodes"), hours["off"])
+        projected_from = SAVINGS_GROUPS_FROM.get(report["groups_from"], "")
+
+    notes = []
+    unpriced_hours = int(round(report["unpriced_node_hours"]))
+    if unpriced_hours:
+        notes.append("{} had no price and are not in the amounts.".format(
+            _count(unpriced_hours, "node-hour", "node-hours")))
+    if report["unpriced_nodes"]:
+        notes.append("{} no price, so the projection leaves {} out.".format(
+            _count(report["unpriced_nodes"], "node has", "nodes have"),
+            "it" if report["unpriced_nodes"] == 1 else "them"))
+    if notes:
+        notes.append("Set the Power Schedule Node Rates parameter on this cluster to price them.")
+
+    chart = None
+    if report["series"] or report["projected"]:
+        chart = {
+            "currency": report["currency"],
+            "measured": [list(point) for point in report["series"]],
+            "projected": [list(point) for point in report["projected"]],
+        }
+    return {
+        "amount": _money(report["amount"]),
+        "month_amount": _money(report["month_amount"]),
+        "projection": _money(report["monthly_projection"]) if report["projected"] else "",
+        "saved_hint": saved_hint,
+        "projected_hint": projected_hint,
+        "projected_from": projected_from,
+        "basis": " and ".join(basis),
+        "prices": ", ".join(prices),
+        "notes": " ".join(notes),
+        "chart": chart,
+    }
+
+
 def _power_schedule_context(resource, profile):
     if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
         raise EKSError("You do not have permission to view this resource's power schedule.")
@@ -1668,7 +1778,15 @@ def _power_schedule_context(resource, profile):
             }
         hours = _schedule_hours(resource)
 
+    savings = None
+    try:
+        savings = _savings_context(resource, has_schedule, hours)
+    except Exception:
+        # The schedule and its status are the tab's job; savings are extra.
+        logger.exception("Power schedule savings card failed for resource %s", resource.id)
+
     return {
+        "savings": savings,
         "has_schedule": has_schedule,
         "timezone": tz_name,
         "envelope": envelope,
