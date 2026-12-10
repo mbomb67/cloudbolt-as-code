@@ -1291,7 +1291,8 @@ def savings_report(cluster_resource, now_utc=None, lookahead_days=30):
     both on and off times), groups ([{"name", "nodes", "type", "rate",
     "source"}] the projection is built on), groups_from ("held" while the
     schedule holds them at zero, "last_off" for the sizes at the last
-    scheduled off, "live" for what runs now, None when unknown).
+    scheduled off, "live" for what runs now, None when unknown), always_on
+    (names left out of groups because they are set to always on now).
     """
     report = {
         "available": False,
@@ -1308,6 +1309,7 @@ def savings_report(cluster_resource, now_utc=None, lookahead_days=30):
         "projected": [],
         "groups": [],
         "groups_from": None,
+        "always_on": [],
     }
     try:
         from shared_modules import power_schedule_savings as savings
@@ -1344,6 +1346,18 @@ def savings_report(cluster_resource, now_utc=None, lookahead_days=30):
             groups, groups_from = ledger["baseline"]["groups"], "last_off"
         elif tz_name:
             groups, groups_from = current_baseline(cluster_resource), "live"
+        # A node group set to always on since those sizes were recorded is no
+        # longer stopped, so it saves nothing from here on.
+        try:
+            always_on = {
+                name
+                for name, policy in nodegroup_policies(cluster_resource).items()
+                if policy == cluster_power_schedule.POLICY_ALWAYS_ON
+            }
+        except Exception:  # noqa: BLE001 - the projection then counts every group
+            always_on = set()
+        report["always_on"] = sorted(name for name in groups if name in always_on)
+        groups = {name: entry for name, entry in groups.items() if name not in always_on}
         hourly, unpriced_nodes = savings.hourly_amount(groups)
         off_hours = savings.off_hours_by_weekday(on_times, off_times) if tz_name else [0.0] * 7
         report.update(
