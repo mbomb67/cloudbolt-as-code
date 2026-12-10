@@ -127,7 +127,9 @@
             }).join("<br>");
           }
         },
-        xAxis: { type: "time" },
+        // One point a day: never split the axis finer than a day.
+        // https://echarts.apache.org/en/option.html#xAxis.minInterval
+        xAxis: { type: "time", minInterval: 86400000 },
         yAxis: { type: "value", min: 0, axisLabel: { formatter: axisMoney } },
         series: series
       });

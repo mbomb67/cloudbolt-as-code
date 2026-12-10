@@ -1746,7 +1746,7 @@ def _savings_context(resource, has_schedule, hours):
     if report["projected"] and nodes and hours and hours.get("off") not in (None, "—"):
         projected_hint = "{} off {} hours a week".format(_count(nodes, "node", "nodes"), hours["off"])
         projected_from = SAVINGS_GROUPS_FROM.get(report["groups_from"], "")
-    elif report["projected"] and not groups and report.get("always_on"):
+    elif has_schedule and not groups and report.get("always_on"):
         projected_hint = "Every node group is set to Always on"
 
     notes = []
