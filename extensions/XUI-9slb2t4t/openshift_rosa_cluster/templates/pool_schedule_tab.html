@@ -1,0 +1,62 @@
+{% load i18n csp_tags %}
+{% include "openshift_rosa_cluster/templates/_assets.html" %}
+
+<div id="rosax-power-schedule" class="rosax">
+  <div class="rosa-flat">
+    <div class="rosa-hero-top">
+      <div>
+        <div class="rosa-eyebrow"><i class="bi bi-moon-stars-fill" aria-hidden="true"></i> {% trans "Power schedule" %}</div>
+        <div class="rosa-title">{{ pool_name }}</div>
+        <div class="rosa-sub">{% trans "Stops the virtual machines on the pool, scales it to zero at off times, and starts the same machines again at on times" %}</div>
+      </div>
+      <div class="rosa-tools">
+        {% if action_url %}
+        <a class="btn btn-sm btn-primary open-dialog" href="{{ action_url }}">
+          <i class="bi bi-power" aria-hidden="true"></i> {% trans "Start or stop" %}
+        </a>
+        {% endif %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-rosa-refresh>
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {% trans "Refresh" %}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div data-rosa-panel="power-schedule" data-rosa-src="{{ schedule_url }}" data-rosa-loading="CloudBolt"></div>
+</div>
+
+<script{% csp_nonce_attr %}>
+  $(function () {
+    "use strict";
+    {% trans 'Mon' as d0 %}{% trans 'Tue' as d1 %}{% trans 'Wed' as d2 %}{% trans 'Thu' as d3 %}
+    {% trans 'Fri' as d4 %}{% trans 'Sat' as d5 %}{% trans 'Sun' as d6 %}
+    {% trans 'No power schedule set' as l_empty %}{% trans 'hrs/week' as l_hrs %}
+    {% trans 'block' as l_block %}{% trans 'blocks' as l_blocks %}
+    {% trans 'The weekly summary is not available on this CloudBolt version.' as l_na %}
+    var dayLabels = [
+      "{{ d0|escapejs }}", "{{ d1|escapejs }}", "{{ d2|escapejs }}", "{{ d3|escapejs }}",
+      "{{ d4|escapejs }}", "{{ d5|escapejs }}", "{{ d6|escapejs }}"
+    ];
+    var uiLabels = {
+      emptyState: "{{ l_empty|escapejs }}",
+      hrsPerWeek: "{{ l_hrs|escapejs }}",
+      block: "{{ l_block|escapejs }}",
+      blocks: "{{ l_blocks|escapejs }}"
+    };
+    // CloudBolt's own weekly summary (c2.powerSchedule, bundled in c2.min.js
+    // with every page); drawn from the envelope the panel carries each time
+    // the panel (re)loads.
+    function render() {
+      var input = document.querySelector("#rosax-power-schedule [data-rosa-ps-envelope]");
+      var host = document.querySelector("#rosax-power-schedule [data-rosa-ps-summary]");
+      if (!input || !host) { return; }
+      if (!window.c2 || !c2.powerSchedule) {
+        host.textContent = "{{ l_na|escapejs }}";
+        return;
+      }
+      host.innerHTML = c2.powerSchedule.summarize(input.value || "", { dayLabels: dayLabels, labels: uiLabels });
+    }
+    $("#rosax-power-schedule").on("rosax:loaded", render);
+    window.rosaxInit("rosax-power-schedule");
+  });
+</script>

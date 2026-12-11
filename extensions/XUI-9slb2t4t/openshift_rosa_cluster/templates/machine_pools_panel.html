@@ -1,0 +1,133 @@
+{% load i18n %}
+{% if error %}
+<div class="rosa-card">
+  {% include "openshift_rosa_cluster/templates/_alert.html" %}
+</div>
+{% else %}
+
+{% if not cluster.virtualization %}
+<div class="rosa-banner">
+  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+  <div class="rosa-banner-body">
+    <div class="rosa-banner-t">{% trans "No OpenShift Virtualization resource handler is linked to this cluster" %}</div>
+    <div class="rosa-banner-s">{% trans "Virtual machines cannot be stopped before a machine pool is scaled down until a resource handler for this cluster is added to CloudBolt and discovery runs again." %}</div>
+  </div>
+</div>
+{% endif %}
+
+{# ── Cluster summary: one compact card ── #}
+<div class="rosa-ps">
+<div class="rosa-ps-block">
+  <div class="rosa-card">
+    <div class="rosa-card-h">
+      <span class="rosa-card-t">{% trans "Cluster" %}</span>
+      <div class="rosa-card-tools">
+        {% include "openshift_rosa_cluster/templates/_pill.html" with p=cluster.state %}
+      </div>
+    </div>
+    <div class="rosa-ess">
+      <dl>
+        <div class="rosa-kv">
+          <dt>{% trans "OpenShift version" %}</dt>
+          <dd>{{ cluster.version|default:"&mdash;" }}</dd>
+        </div>
+        <div class="rosa-kv">
+          <dt>{% trans "Region" %}</dt>
+          <dd>{{ cluster.region|default:"&mdash;" }}</dd>
+        </div>
+        <div class="rosa-kv">
+          <dt>{% trans "API URL" %}</dt>
+          <dd class="rosa-mono">{{ cluster.api_url|default:"&mdash;" }}</dd>
+        </div>
+        <div class="rosa-kv">
+          <dt>{% trans "Console" %}</dt>
+          <dd>
+            {% if cluster.console_url %}
+              <a href="{{ cluster.console_url }}" target="_blank" rel="noopener">{% trans "Open the web console" %} <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
+            {% else %}
+              <span class="rosa-muted">&mdash;</span>
+            {% endif %}
+          </dd>
+        </div>
+        <div class="rosa-kv">
+          <dt>{% trans "OpenShift Virtualization" %}</dt>
+          <dd>
+            {% if cluster.virtualization %}
+              <span class="rosa-pill rosa-pill-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Handler linked" %}</span>
+            {% else %}
+              <span class="rosa-pill rosa-pill-warn"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {% trans "No handler linked" %}</span>
+            {% endif %}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  </div>
+</div>
+</div>
+
+{# ── Machine pools: an unframed table ── #}
+<div class="rosa-flat">
+  <div class="rosa-card-h">
+    <span class="rosa-card-t">{% trans "Machine pools" %} &middot; {{ rows|length }}</span>
+    <div class="rosa-card-tools">
+      <input class="form-control form-control-sm" type="search" placeholder="{% trans 'Filter' %}" aria-label="{% trans 'Filter machine pools' %}" data-rosa-filter="#rosax-pools-table">
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table id="rosax-pools-table" class="rosa-table">
+      <thead>
+        <tr>
+          <th>{% trans "Machine pool" %}</th>
+          <th>{% trans "Instance type" %}</th>
+          <th>{% trans "Nodes" %}</th>
+          <th>{% trans "Autoscaling" %}</th>
+          <th>{% trans "Zones" %}</th>
+          <th>{% trans "Status" %}</th>
+          <th>{% trans "Schedule" %}</th>
+          <th>{% trans "Next change" %}</th>
+          <th><span class="visually-hidden">{% trans "Actions" %}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr data-rosa-row>
+          <td class="rosa-nowrap">{% if r.url %}<a href="{{ r.url }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</td>
+          <td class="rosa-nowrap">{{ r.instance_type|default:"&mdash;" }}</td>
+          <td>{% if r.nodes is None %}<span class="rosa-muted">&mdash;</span>{% else %}{{ r.nodes }}{% if r.autoscaled %} <span class="rosa-muted">{% trans "min" %}</span>{% endif %}{% endif %}</td>
+          <td class="rosa-nowrap">{% if r.autoscaled %}{{ r.autoscaling }}{% else %}<span class="rosa-muted">{% trans "Off" %}</span>{% endif %}</td>
+          <td class="rosa-nowrap">{% if r.zones %}{{ r.zones|join:", " }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</td>
+          <td class="rosa-nowrap">
+            {% if r.status %}
+              {% include "openshift_rosa_cluster/templates/_pill.html" with p=r.status %}
+            {% else %}
+              <span class="rosa-muted">&mdash;</span>
+            {% endif %}
+          </td>
+          <td class="rosa-nowrap">
+            {% if r.has_schedule %}
+              {% trans "Scheduled" %}{% if r.timezone %} <span class="rosa-muted">{{ r.timezone }}</span>{% endif %}
+              {% if r.autoscaled %}<div class="rosa-hint">{% trans "Not applied to autoscaled pools" %}</div>{% endif %}
+            {% else %}
+              <span class="rosa-muted">{% trans "No schedule" %}</span>
+            {% endif %}
+          </td>
+          <td class="rosa-nowrap">{% if r.next %}{{ r.next }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</td>
+          <td class="rosa-nowrap text-end">
+            {% if r.edit_url %}
+            <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ r.edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+              <i class="bi bi-pencil" aria-hidden="true"></i>
+            </a>
+            {% elif r.edit_blocked %}
+            <span class="rosa-muted" title="{{ r.edit_blocked }}">&mdash;</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="rosa-empty">{% trans "This cluster has no machine pools. Run discovery to read them from Red Hat." %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endif %}

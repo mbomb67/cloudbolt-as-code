@@ -1,0 +1,17 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-qmiweowv"
+        ]
+    },
+    "description": "Client for the Red Hat OpenShift Cluster Manager API and the power schedule engine that scales a ROSA machine pool to zero and back, stopping and restarting its OpenShift Virtualization virtual machines.",
+    "id": "SHM-rqbeibxt",
+    "label": "ROSA Machine Pools",
+    "max_retries": 0,
+    "module_name": "rosa_machine_pools",
+    "name": "rosa_machine_pools",
+    "resource_technologies": [],
+    "script_filename": "SHM-rqbeibxt_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}

@@ -1,0 +1,63 @@
+{
+    "any_group_can_deploy": true,
+    "auto_historical_resources": false,
+    "deployment_items": [],
+    "deployment_permissions": [],
+    "description": "Discovers Red Hat OpenShift Service on AWS (ROSA Classic) clusters and their machine pools, and stops and starts a machine pool and its virtual machines on demand or on a power schedule.",
+    "discovery_plugin": {
+        "dependencies": {
+            "hook": "plugins/OHK-ncpvz1um"
+        },
+        "href": "/api/v3/cmp/actions/OHK-ncpvz1um/",
+        "title": "ROSA Cluster Discovery"
+    },
+    "favorited": false,
+    "icon": "OpenShift_Logo_a0RM62N.png",
+    "id": "BP-cxdjsgis",
+    "is_orderable": false,
+    "labels": [
+        {
+            "color": "rgba(255,133,0,1)",
+            "id": "TAG-9t6dn4od",
+            "image": null,
+            "name": "OpenShift",
+            "parent": {
+                "color": "rgba(25,171,188,1)",
+                "id": "TAG-cvblowou",
+                "image": null,
+                "name": "Clouds",
+                "sequence": 0
+            },
+            "sequence": 0
+        }
+    ],
+    "last_updated": "2026-12-10",
+    "management_actions": [
+        {
+            "dependencies": {
+                "resource_action": "resource_actions/RSA-tjvzdwz6"
+            },
+            "enabled": true,
+            "label": "Start or Stop OpenShift Machine Pool"
+        }
+    ],
+    "metadata_version": "2026.1.0",
+    "name": "Red Hat OpenShift on AWS Cluster",
+    "parameters": [],
+    "resource_name_template": null,
+    "resource_type": {
+        "categories": [],
+        "description": null,
+        "icon": "fas fa-dharmachakra",
+        "id": "RT-4348o4xs",
+        "internal_only": false,
+        "label": "OpenShift Cluster",
+        "lifecycle": "ACTIVE",
+        "list_view_columns": [],
+        "name": "openshift_cluster",
+        "plural_label": "OpenShift Clusters"
+    },
+    "sequence": 0,
+    "show_recipient_field_on_order_form": false,
+    "teardown_items": []
+}
