@@ -950,7 +950,7 @@
     "id": "XUI-xiz7q9j3",
     "type": "extensions",
     "name": "AI RAG Sandbox",
-    "description": "Adds a Sandbox tab to AI RAG Sandbox resources with the chat link, GPU, document and lease figures, endpoints, ingestion status, access details, and an upload form that sends documents to the sandbox's bucket and runs Add Documents.",
+    "description": "Puts a Sandbox tab in the Overview tab's place on AI RAG Sandbox resources with the owner, group, status and labels, the chat link, GPU, document and lease figures, endpoints, ingestion status, access details, and an upload form that sends documents to the sandbox's bucket and runs Add Documents.",
     "path": "extensions/XUI-xiz7q9j3",
     "readme": "extensions/XUI-xiz7q9j3/README.md",
     "uses": [],

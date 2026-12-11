@@ -2,10 +2,12 @@
 AI RAG Sandbox XUI
 
 Adds a Sandbox tab to resources of resource type rag_sandbox (blueprint
-BP-8q96hrmd). The tab makes no live call to the sandbox: it renders the
-parameters the blueprint's actions record on the Resource (chat and API URLs,
-models, GPU, document and chunk counts, ingestion status, owner sign-in, users,
-bucket, allowed network, lease).
+BP-8q96hrmd). The tab takes the built-in Overview tab's place and starts with
+what Overview held about the resource (owner, group, status, installed,
+labels, rate) in one row under its title. Below that it makes no live call to
+the sandbox: it renders the parameters the blueprint's actions record on the
+Resource (chat and API URLs, models, GPU, document and chunk counts, ingestion
+status, owner sign-in, users, bucket, allowed network, lease).
 
 The tab's Add documents form posts to the rag_sandbox_upload route, which puts
 the files in the sandbox's S3 bucket under uploads/ through the sandbox
@@ -14,8 +16,10 @@ resource action as a job, so ingestion is audited like any other action.
 """
 import datetime
 import importlib
+import inspect
 import os
 import re
+import threading
 
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -41,8 +45,12 @@ def cfv(resource, name, default=None):
     value = resource.get_value_for_custom_field(name)
     return default if value in (None, "") else value
 
+
 TEMPLATES = "rag_sandbox_tab/templates/"
 RESOURCE_TYPE_NAME = "rag_sandbox"
+
+# The pencil next to Labels opens CloudBolt's own label dialog, as on Overview.
+LABELS_PERMISSION = "resource.manage_labels"
 
 # Add AI RAG Sandbox Documents (plugins/OHK-1trxn0x6). The global id survives a
 # repo sync; the name is the fallback for a copy imported without it.
@@ -66,6 +74,26 @@ def _is_admin(profile):
     # UserProfile.is_cbadmin: Django superuser or CloudBolt super admin
     # (accounts/models.py).
     return bool(getattr(profile, "is_cbadmin", False))
+
+
+def _has_permission(profile, permission, resource):
+    if _is_admin(profile):
+        return True
+    try:
+        return bool(profile.has_permission(permission, resource))
+    except Exception:
+        logger.exception("Permission check '%s' failed for resource %s", permission, resource.id)
+        return False
+
+
+def _rate_display(resource):
+    """The resource's rate as CloudBolt's Overview tab prints it, or '' when
+    it has none (Overview leaves the row out then)."""
+    try:
+        return resource.get_rate_display() if resource.get_rate() else ""
+    except Exception:
+        logger.exception("Could not read the rate of resource %s", resource.id)
+        return ""
 
 
 def _add_documents_action(resource):
@@ -124,16 +152,55 @@ def _safe_name(name):
 # ---------------------------------------------------------------------------
 # Tab
 # ---------------------------------------------------------------------------
+# CloudBolt 2026.1.73 and later let a tab extension take a built-in tab's
+# place: tab_extension(replaces="<slug>") puts the tab in that tab's slot
+# (CMP-3592). On an AI RAG Sandbox, Sandbox takes Overview's slot and shows
+# what Overview held about the resource (owner, group, status, installed,
+# labels, rate) under its title. Older appliances have no such argument, and
+# there the tab follows the built-in ones as before.
+_REPLACES_SUPPORTED = "replaces" in inspect.signature(tab_extension).parameters
+_tab_state = threading.local()
+
+
+class _BuiltInTab(str):
+    """Slug of the built-in tab an extension tab replaces, true only while
+    that tab is shown. CloudBolt lets the last extension that names a slug
+    decide that slot whether or not its own tab is shown, and the EKS, AKS,
+    GKE, OpenShift, HCP Terraform and Notebook Workspace extensions' tabs
+    also name Overview. A hidden tab whose slug is false names nothing and
+    leaves the slot to the tab that is shown. The tab delegate records in
+    _tab_state whether an AI RAG Sandbox is on the page, just before CloudBolt
+    reads the slug, per thread because every request shares the extension
+    object."""
+
+    def __new__(cls, slug, kind):
+        tab = super().__new__(cls, slug)
+        tab.kind = kind
+        return tab
+
+    def __bool__(self):
+        return bool(getattr(_tab_state, self.kind, False))
+
+
+def _replaces(slug, kind):
+    """tab_extension arguments that put a tab in a built-in tab's slot on
+    resources of its kind."""
+    return {"replaces": _BuiltInTab(slug, kind)} if _REPLACES_SUPPORTED else {}
+
+
 class SandboxTabDelegate(TabExtensionDelegate):
     def should_display(self):
-        return _is_sandbox(self.instance)
+        shown = _is_sandbox(self.instance)
+        _tab_state.sandbox = shown
+        return shown
 
 
 @tab_extension(
     model=Resource,
     title="Sandbox",
     delegate=SandboxTabDelegate,
-    description="AI RAG Sandbox chat link, endpoints, ingestion status, access and document upload",
+    description="Owner, group, status and labels of an AI RAG Sandbox with its chat link, endpoints, ingestion status, access and document upload",
+    **_replaces("overview", "sandbox")
 )
 def sandbox_tab(request, obj_id):
     resource = get_object_or_404(Resource, pk=obj_id)
@@ -156,6 +223,13 @@ def sandbox_tab(request, obj_id):
 
     context = {
         "resource": resource,
+        "profile": profile,
+        # What the built-in Overview tab held, for the row under the title.
+        "rate_display": _rate_display(resource),
+        "labels_url": (
+            reverse("resource_edit_tags", args=[resource.id])
+            if _has_permission(profile, LABELS_PERMISSION, resource) else ""
+        ),
         "ready": bool(chat_url),
         "chat_url": chat_url,
         "api_url": cfv(resource, "rag_api_url", ""),

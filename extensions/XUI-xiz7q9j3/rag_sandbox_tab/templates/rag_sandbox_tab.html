@@ -1,19 +1,55 @@
-{% load i18n %}
+{% load i18n helper_tags tag_tags %}
+{% comment %}
+  Sandbox tab of an AI RAG Sandbox, in the built-in Overview tab's place. Same
+  layout as the EKS, AKS, GKE, OpenShift, HCP Terraform and Notebook Workspace
+  tabs: a flat page header, then what Overview held about the resource in one
+  row (owner and group link to their pages when the viewer may open them),
+  then the sandbox's own figures and sections.
+{% endcomment %}
 {% include "rag_sandbox_tab/templates/rag_sandbox_assets.html" %}
 
 <div id="rgs-tab" class="rgs">
-  <div class="rgs-head">
-    <h4 class="rgs-title">{{ resource.name }}</h4>
-    {% if ready %}
-    <span class="rgs-pill ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Ready" %}</span>
-    {% else %}
-    <span class="rgs-pill live"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {% trans "Installing" %}</span>
-    {% endif %}
-    {% if chat_url %}
-    <a class="btn btn-primary" href="{{ chat_url }}" target="_blank" rel="noopener">
-      <i class="bi bi-chat-dots" aria-hidden="true"></i> {% trans "Open chat" %}
-    </a>
-    {% endif %}
+  {# Page header #}
+  <div class="rgs-flat">
+    <div class="rgs-hero-top">
+      <div>
+        <div class="rgs-eyebrow"><i class="bi bi-stars" aria-hidden="true"></i> {% trans "AI RAG sandbox" %}</div>
+        <div class="rgs-title">{{ resource.name }}</div>
+      </div>
+      <div class="rgs-tools">
+        {% if ready %}
+        <span class="rgs-pill ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {% trans "Ready" %}</span>
+        {% else %}
+        <span class="rgs-pill live"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {% trans "Installing" %}</span>
+        {% endif %}
+        {% if chat_url %}
+        <a class="btn btn-sm btn-primary" href="{{ chat_url }}" target="_blank" rel="noopener">
+          <i class="bi bi-chat-dots" aria-hidden="true"></i> {% trans "Open chat" %}
+        </a>
+        {% endif %}
+      </div>
+    </div>
+
+    {# What the built-in Overview tab held, in one row #}
+    <div class="rgs-facts rgs-facts-row">
+      <div><div class="k">{% trans "Owner" %}</div><div class="v">{{ resource.owner|link_or_label:profile }}</div></div>
+      <div><div class="k">{% trans "Group" %}</div><div class="v">{{ resource.group|link_or_label:profile }}</div></div>
+      <div><div class="k">{% trans "Status" %}</div><div class="v">{{ resource.get_lifecycle_display }}</div></div>
+      <div><div class="k">{% trans "Installed" %}</div><div class="v">{{ resource.created|how_long_ago }}</div></div>
+      <div>
+        <div class="k">{% trans "Labels" %}</div>
+        <div class="v rgs-labels">
+          {% for tag in resource.tags.all %}{{ tag|tag }}{% empty %}<span class="rgs-empty">{% trans "None" %}</span>{% endfor %}
+          {% if labels_url %}<a href="{{ labels_url }}" class="open-dialog" title="{% trans 'Edit labels' %}" aria-label="{% trans 'Edit labels' %}"><i class="bi bi-pencil-fill" aria-hidden="true"></i></a>{% endif %}
+        </div>
+      </div>
+      {% if rate_display %}
+      <div><div class="k">{% trans "Rate" %}</div><div class="v">{{ rate_display }}</div></div>
+      {% endif %}
+      {% if resource.parent_resource %}
+      <div><div class="k">{{ resource.parent_resource.resource_type.label }}</div><div class="v">{{ resource.parent_resource|link_or_label:profile }}</div></div>
+      {% endif %}
+    </div>
   </div>
 
   <div class="rgs-cards">
@@ -42,7 +78,7 @@
   </div>
 
   <div class="rgs-sec">
-    <div class="rgs-eyebrow">{% trans "Endpoints" %}</div>
+    <h2 class="rgs-h">{% trans "Endpoints" %}</h2>
     <div class="rgs-rows">
       <div class="rgs-row"><div class="k">{% trans "Chat URL" %}</div>
         <div class="v">{% if chat_url %}<a href="{{ chat_url }}" target="_blank" rel="noopener">{{ chat_url }}</a>{% else %}-{% endif %}</div></div>
@@ -60,7 +96,7 @@
   </div>
 
   <div class="rgs-sec">
-    <div class="rgs-eyebrow">{% trans "Ingestion" %}</div>
+    <h2 class="rgs-h">{% trans "Ingestion" %}</h2>
     <div class="rgs-rows">
       <div class="rgs-row"><div class="k">{% trans "Status" %}</div><div class="v">{{ ingest_status|default:"-" }}</div></div>
       <div class="rgs-row"><div class="k">{% trans "Last ingestion" %}</div>
@@ -71,7 +107,7 @@
   </div>
 
   <div class="rgs-sec">
-    <div class="rgs-eyebrow">{% trans "Access" %}</div>
+    <h2 class="rgs-h">{% trans "Access" %}</h2>
     <div class="rgs-rows">
       <div class="rgs-row"><div class="k">{% trans "Sign-in email" %}</div><div class="v">{{ owner_email|default:"-" }}</div></div>
       {% if show_password %}
@@ -92,7 +128,7 @@
 
   {% if upload_url %}
   <div class="rgs-sec">
-    <div class="rgs-eyebrow">{% trans "Add documents" %}</div>
+    <h2 class="rgs-h">{% trans "Add documents" %}</h2>
     <form class="rgs-upload" id="rgs-upload" action="{{ upload_url }}" method="post" enctype="multipart/form-data">
       {% csrf_token %}
       <div class="mb-2">

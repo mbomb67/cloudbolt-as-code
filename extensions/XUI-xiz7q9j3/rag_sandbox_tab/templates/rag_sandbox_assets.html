@@ -1,8 +1,10 @@
 {% comment %}
   Scoped styles for the Sandbox tab. Colors come from CloudBolt's theme tokens
-  (Bootstrap 5), so light and dark themes apply without a mode branch. Cards
-  use a 6% text-color overlay with a 20% border, are as wide as their content
-  and sit at the left; headers and rows are unframed.
+  (Bootstrap 5), so light and dark themes apply without a mode branch. The
+  page header and its row of CloudBolt facts follow the EKS, AKS, GKE,
+  OpenShift, HCP Terraform and Notebook Workspace tabs that take Overview's
+  place. Cards use a 6% text-color overlay with a 20% border, are as wide as
+  their content and sit at the left; headers and rows are unframed.
 {% endcomment %}
 <style>
   .rgs {
@@ -17,12 +19,26 @@
     color: var(--bs-body-color, #212529);
     padding: 4px 0 24px;
   }
-  .rgs .rgs-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 22px; }
-  .rgs .rgs-title { font-size: 22px; font-weight: 800; margin: 0; }
+  .rgs .rgs-flat { margin-bottom: 26px; }
+  .rgs .rgs-hero-top { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .rgs .rgs-eyebrow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rgs-muted); }
+  .rgs .rgs-eyebrow .bi { font-size: 14px; color: var(--rgs-primary); }
+  .rgs .rgs-title { font-size: 27px; font-weight: 800; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+  .rgs .rgs-tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .rgs .rgs-facts { display: flex; flex-wrap: wrap; gap: 10px 36px; margin-top: 16px; }
+  .rgs .rgs-facts > div { min-width: 0; }
+  {# The CloudBolt facts stay on one row; a long label list scrolls the row sideways on a narrow page. #}
+  .rgs .rgs-facts-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 14px; border-bottom: 1px solid var(--rgs-rule); }
+  .rgs .rgs-facts-row > div { flex: 0 0 auto; }
+  .rgs .rgs-facts-row .v { white-space: nowrap; }
+  .rgs .rgs-facts .k { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--rgs-muted); margin-bottom: 3px; }
+  .rgs .rgs-facts .v { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .rgs .rgs-labels { display: flex; align-items: center; gap: 6px; }
+  .rgs .rgs-labels .cb-tag { margin: 0; }
+  .rgs .rgs-empty { color: var(--rgs-muted); font-weight: 600; font-size: 12.5px; }
   .rgs .rgs-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 12px; font-size: 12.5px; font-weight: 700; border: 1px solid var(--rgs-line); background: var(--rgs-card); }
   .rgs .rgs-pill.ok { color: var(--rgs-ok); border-color: color-mix(in srgb, var(--rgs-ok) 45%, transparent); }
   .rgs .rgs-pill.live { color: var(--rgs-primary); border-color: color-mix(in srgb, var(--rgs-primary) 45%, transparent); }
-  .rgs .rgs-head .btn { margin-left: auto; }
   .rgs .rgs-cards { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
   .rgs .rgs-card { background: var(--rgs-card); border: 1px solid var(--rgs-line); border-radius: 12px; padding: 18px 24px; max-width: 100%; min-width: 0; }
   .rgs .rgs-card-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rgs-muted); margin-bottom: 6px; white-space: nowrap; }
@@ -32,7 +48,7 @@
   .rgs .rgs-big.warn { color: color-mix(in srgb, var(--rgs-warn) 80%, var(--bs-body-color, #212529)); }
   .rgs .rgs-big.bad { color: var(--rgs-bad); }
   .rgs .rgs-sec { margin-bottom: 26px; }
-  .rgs .rgs-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--rgs-muted); margin-bottom: 8px; }
+  .rgs .rgs-h { font-size: 16px; font-weight: 700; margin: 0 0 8px; }
   .rgs .rgs-rows { display: block; margin: 0; }
   .rgs .rgs-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 9px 0; border-bottom: 1px solid var(--rgs-rule); }
   .rgs .rgs-row:last-child { border-bottom: 0; }
