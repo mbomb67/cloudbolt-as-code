@@ -82,8 +82,10 @@
           <th>{% trans "Nodes" %}</th>
           <th>{% trans "Autoscaling" %}</th>
           <th>{% trans "Zones" %}</th>
+          <th>{% trans "Status" %}</th>
           <th>{% trans "Schedule" %}</th>
           <th>{% trans "Next change" %}</th>
+          <th><span class="visually-hidden">{% trans "Actions" %}</span></th>
         </tr>
       </thead>
       <tbody>
@@ -95,17 +97,33 @@
           <td class="rosa-nowrap">{% if r.autoscaled %}{{ r.autoscaling }}{% else %}<span class="rosa-muted">{% trans "Off" %}</span>{% endif %}</td>
           <td class="rosa-nowrap">{% if r.zones %}{{ r.zones|join:", " }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</td>
           <td class="rosa-nowrap">
-            {% if r.state %}
-              {% include "openshift_rosa_cluster/templates/_pill.html" with p=r.state %}
-              {% if r.autoscaled and r.has_schedule %}<div class="rosa-hint">{% trans "Not applied to autoscaled pools" %}</div>{% endif %}
+            {% if r.status %}
+              {% include "openshift_rosa_cluster/templates/_pill.html" with p=r.status %}
+            {% else %}
+              <span class="rosa-muted">&mdash;</span>
+            {% endif %}
+          </td>
+          <td class="rosa-nowrap">
+            {% if r.has_schedule %}
+              {% trans "Scheduled" %}{% if r.timezone %} <span class="rosa-muted">{{ r.timezone }}</span>{% endif %}
+              {% if r.autoscaled %}<div class="rosa-hint">{% trans "Not applied to autoscaled pools" %}</div>{% endif %}
             {% else %}
               <span class="rosa-muted">{% trans "No schedule" %}</span>
             {% endif %}
           </td>
           <td class="rosa-nowrap">{% if r.next %}{{ r.next }}{% else %}<span class="rosa-muted">&mdash;</span>{% endif %}</td>
+          <td class="rosa-nowrap text-end">
+            {% if r.edit_url %}
+            <a class="btn btn-sm btn-outline-secondary open-dialog" data-dialog-width="960" href="{{ r.edit_url }}" aria-label="{% trans 'Edit power schedule' %}" title="{% trans 'Edit power schedule' %}">
+              <i class="bi bi-pencil" aria-hidden="true"></i>
+            </a>
+            {% elif r.edit_blocked %}
+            <span class="rosa-muted" title="{{ r.edit_blocked }}">&mdash;</span>
+            {% endif %}
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="7" class="rosa-empty">{% trans "This cluster has no machine pools. Run discovery to read them from Red Hat." %}</td></tr>
+        <tr><td colspan="9" class="rosa-empty">{% trans "This cluster has no machine pools. Run discovery to read them from Red Hat." %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

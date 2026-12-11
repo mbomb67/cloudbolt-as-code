@@ -34,14 +34,18 @@ import threading
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from django.core.exceptions import PermissionDenied
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 
 from cbhooks.models import ResourceAction
 from extensions.views import tab_extension, TabExtensionDelegate
 from resources.models import Resource
+from utilities.decorators import dialog_view
 from utilities.logger import ThreadLogger
+from utilities.views import redirect_ajax
 from utilities.permissions import resource_action_permitted
 
 logger = ThreadLogger(__name__)
@@ -69,6 +73,13 @@ VIEW_PERMISSION = "resource.view"
 PERM_VIEW_POWER_SCHEDULE = "resource.view_power_schedule"
 PERM_MANAGE_POWER_SCHEDULE = "resource.manage_power_schedule"
 EDIT_POWER_SCHEDULE_URL = "resource_edit_power_schedule"
+# The Machine Pools table opens its own wrapper of that dialog so that saving
+# returns to the cluster's Machine Pools tab (the tab slug is its lower-cased
+# title).
+CLUSTER_TAB_HASH = "#tab-machine-pools"
+# Machine pool id of the default pool; the schedule job refuses to scale it to
+# zero (rosa_machine_pools._converge_off), and it refuses autoscaled pools.
+DEFAULT_POOL_ID = "worker"
 
 
 class PanelError(Exception):
@@ -238,6 +249,26 @@ def _state_text(state):
     return _pill("Not applied yet", "muted", "bi-dash-circle")
 
 
+# Stored schedule states that say something the node count cannot.
+_TRANSITION_STATES = ("stopping", "starting", "stop failed", "start failed")
+
+
+def _pool_status(state, nodes):
+    """The pool's power state as a pill, for every pool whether or not it has a
+    schedule: an in-progress or failed change the job recorded, else Running
+    or Scaled to zero from the node count (the stored on/off state when the
+    count is unknown), else None."""
+    if state in _TRANSITION_STATES:
+        return _state_text(state)
+    try:
+        count = int(nodes)
+    except (TypeError, ValueError):
+        count = None
+    if count is None:
+        return _state_text(state) if state in ("on", "off") else None
+    return _state_text("on" if count > 0 else "off")
+
+
 def _next_change(status, tz_name):
     """'Scales to zero Mon, Dec 14, 8:00 AM' or 'Starts ...', or ''."""
     when = _schedule_time(status.get("next_time_utc"), tz_name, with_date=True)
@@ -280,6 +311,28 @@ def _panel(request, resource_id, template, build):
 # ---------------------------------------------------------------------------
 # Machine Pools tab (cluster resources)
 # ---------------------------------------------------------------------------
+def _schedule_form_class():
+    """CloudBolt's own power schedule form (infrastructure/forms.py), or None
+    on a CloudBolt that does not have it."""
+    try:
+        from infrastructure.forms import PowerScheduleForm
+    except ImportError:
+        return None
+    return PowerScheduleForm
+
+
+def _edit_schedule_url(cluster, pool):
+    """The dialog the pencil on a pool's row opens: this extension's wrapper
+    of the stock dialog, or the stock dialog itself when the form class is
+    missing (saving then returns to the pool's page)."""
+    try:
+        if _schedule_form_class() is None:
+            return reverse(EDIT_POWER_SCHEDULE_URL, args=[pool.id])
+        return reverse("openshift_rosa_edit_pool_schedule", args=[cluster.id, pool.id])
+    except NoReverseMatch:
+        return ""
+
+
 def _machine_pools_context(resource, profile):
     if _type_name(resource) != CLUSTER_RESOURCE_TYPE:
         raise PanelError("This resource is not an OpenShift cluster.")
@@ -300,17 +353,30 @@ def _machine_pools_context(resource, profile):
         autoscaling = _attr(pool, "rosa_pool_autoscaling") or "off"
         zones = [z.strip() for z in str(_attr(pool, "rosa_pool_availability_zones") or "").split(",") if z.strip()]
         state = status.get("state") or ""
+        nodes = _attr(pool, "rosa_pool_replicas")
+        is_default = _attr(pool, "rosa_pool_id") == DEFAULT_POOL_ID
+        edit_url, edit_blocked = "", ""
+        if _has_permission(profile, PERM_MANAGE_POWER_SCHEDULE, pool):
+            if is_default:
+                edit_blocked = "The default worker pool cannot be scheduled"
+            elif autoscaling != "off":
+                edit_blocked = "Turn autoscaling off to schedule this pool"
+            else:
+                edit_url = _edit_schedule_url(resource, pool)
         rows.append({
             "name": pool.name,
             "url": url,
             "instance_type": _attr(pool, "rosa_pool_instance_type") or "",
-            "nodes": _attr(pool, "rosa_pool_replicas"),
+            "nodes": nodes,
             "autoscaling": autoscaling,
             "autoscaled": autoscaling != "off",
             "zones": zones,
             "has_schedule": has_schedule,
-            "state": _state_text(state) if (has_schedule or state) else None,
+            "timezone": tz_name if has_schedule else "",
+            "status": _pool_status(state, nodes),
             "next": _next_change(status, tz_name) if has_schedule else "",
+            "edit_url": edit_url,
+            "edit_blocked": edit_blocked,
         })
 
     return {
@@ -328,6 +394,49 @@ def _machine_pools_context(resource, profile):
 
 def machine_pools_panel(request, resource_id):
     return _panel(request, resource_id, "machine_pools_panel.html", _machine_pools_context)
+
+
+@dialog_view
+def edit_pool_schedule(request, resource_id, pool_id):
+    """CloudBolt's own Edit Power Control Schedule dialog (resources/views.py
+    resource_edit_power_schedule) for one machine pool, built, validated and
+    saved the way that view does, except that saving returns to the cluster's
+    Machine Pools tab. The stock view returns to the page the dialog was opened
+    from, which is not a page of this extension when opened from the table."""
+    cluster = get_object_or_404(Resource, pk=resource_id)
+    pool = get_object_or_404(Resource, pk=pool_id, parent_resource=cluster, resource_type__name=POOL_RESOURCE_TYPE)
+    profile = request.get_user_profile()
+    if _type_name(cluster) != CLUSTER_RESOURCE_TYPE:
+        raise Http404("This resource is not an OpenShift cluster.")
+    if not _can_view(profile, cluster) or not _has_permission(profile, PERM_MANAGE_POWER_SCHEDULE, pool):
+        raise PermissionDenied("You do not have permission to edit this machine pool's power schedule.")
+    form_class = _schedule_form_class()
+    if form_class is None:
+        raise Http404("This CloudBolt has no power schedule form.")
+
+    if request.method == "POST":
+        form = form_class(request.POST, resource=pool)
+        if form.is_valid():
+            form.save(pool, profile=profile)
+            # A new query string makes the browser reload the page; the same
+            # address with only a tab anchor would not.
+            target = "{}?schedule={}{}".format(
+                cluster.get_absolute_url(), int(datetime.now().timestamp()), CLUSTER_TAB_HASH
+            )
+            return redirect_ajax(target)
+    else:
+        form = form_class(resource=pool)
+
+    return {
+        "title": "Edit power schedule: {}".format(pool.name),
+        "dialog_view_custom_template": "v5/power_schedule/edit_power_schedule.html",
+        "server_or_resource": pool,
+        "server_or_resource_str": "resource",
+        "form": form,
+        "use_ajax": True,
+        "action_url": reverse("openshift_rosa_edit_pool_schedule", args=[cluster.id, pool.id]),
+        "submit": "Save",
+    }
 
 
 # ---------------------------------------------------------------------------
