@@ -56,6 +56,11 @@ xui_urlpatterns = [
         name="aws_eks_scale_nodegroup",
     ),
     path(
+        "aws-eks/<int:resource_id>/nodegroups/<str:nodegroup_name>/power-schedule/",
+        views.set_nodegroup_policy,
+        name="aws_eks_set_nodegroup_policy",
+    ),
+    path(
         "aws-eks/<int:resource_id>/nodegroups/<str:nodegroup_name>/delete/",
         views.delete_nodegroup,
         name="aws_eks_delete_nodegroup",

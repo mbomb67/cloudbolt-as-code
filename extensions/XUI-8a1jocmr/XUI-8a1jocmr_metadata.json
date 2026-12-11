@@ -1,10 +1,10 @@
 {
-    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero (leaving always-on node groups running), and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
+    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero (leaving always-on node groups running) and charts what it saves, and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
     "enabled": true,
     "icon_url": "",
     "id": "XUI-8a1jocmr",
     "label": "AWS EKS Cluster",
-    "last_updated": "2026-12-09",
+    "last_updated": "2026-12-10",
     "maximum_version_required": "",
     "minimum_version_required": "8.6",
     "name": "aws_eks_cluster",

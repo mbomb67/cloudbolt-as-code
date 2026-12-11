@@ -52,6 +52,27 @@ class ScaleNodegroupForm(C2Form):
         return cleaned
 
 
+# The values the cluster_power_schedule shared module stores on a node group's
+# eks_nodegroup sub-resource, with the labels its action shows.
+NODEGROUP_POLICY_CHOICES = [
+    ("follow", "Follow cluster schedule"),
+    ("always_on", "Always on"),
+]
+
+
+class NodegroupPolicyForm(C2Form):
+    """Power schedule policy of one managed node group."""
+
+    power_schedule_policy = forms.ChoiceField(
+        label="Power schedule policy",
+        choices=NODEGROUP_POLICY_CHOICES,
+        help_text=(
+            "Follow cluster schedule scales the node group to zero at each scheduled off; "
+            "Always on never scales it down."
+        ),
+    )
+
+
 class UpgradeAddonForm(C2Form):
     """Target version and conflict handling for one add-on update."""
 

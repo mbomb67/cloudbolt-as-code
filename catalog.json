@@ -781,7 +781,7 @@
     "id": "XUI-8a1jocmr",
     "type": "extensions",
     "name": "AWS EKS Cluster",
-    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero (leaving always-on node groups running), and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
+    "description": "Adds Cluster, Node groups, Workloads, Groups, and Power Schedule tabs to AWS EKS cluster resources with live cluster and add-on status (default add-ons included), a Kubernetes upgrade banner, node group scaling and deletion, per-node and per-namespace workload figures, and management of the CloudBolt groups that may order namespaces on the cluster, a weekly power schedule that scales the node groups to zero (leaving always-on node groups running) and charts what it saves, and Connect and Workloads tabs to Kubernetes namespace landing zones with kubectl access details and a live inventory.",
     "path": "extensions/XUI-8a1jocmr",
     "readme": "extensions/XUI-8a1jocmr/README.md",
     "uses": [],
@@ -5050,6 +5050,7 @@
     "path": "plugins/OHK-rbpqlnrs",
     "readme": null,
     "uses": [
+      "shared_modules/SHM-tcmqzxko",
       "shared_modules/SHM-uj1izdsm"
     ],
     "used_by": [
@@ -8203,6 +8204,19 @@
     ]
   },
   {
+    "id": "SHM-tcmqzxko",
+    "type": "shared_modules",
+    "name": "power_schedule_savings",
+    "description": "Keeps the ledger of node-hours a power schedule turned off and what they would have cost, and reads it back as totals, a cumulative series and a projection.",
+    "path": "shared_modules/SHM-tcmqzxko",
+    "readme": "shared_modules/SHM-tcmqzxko/README.md",
+    "uses": [],
+    "used_by": [
+      "shared_modules/SHM-uj1izdsm",
+      "plugins/OHK-rbpqlnrs"
+    ]
+  },
+  {
     "id": "SHM-u2s2d40p",
     "type": "shared_modules",
     "name": "aria_connection",
@@ -8221,10 +8235,11 @@
     "id": "SHM-uj1izdsm",
     "type": "shared_modules",
     "name": "eks_nodegroups",
-    "description": "Creates, scales and power-schedules managed node groups on AWS EKS clusters, honouring each node group's always-on policy, and records them as cluster sub-resources, for the AWS EKS blueprint.",
+    "description": "Creates, scales and power-schedules managed node groups on AWS EKS clusters, honouring each node group's always-on policy and recording what the schedule saves, and records them as cluster sub-resources, for the AWS EKS blueprint.",
     "path": "shared_modules/SHM-uj1izdsm",
     "readme": null,
     "uses": [
+      "shared_modules/SHM-tcmqzxko",
       "shared_modules/SHM-uvuwh2u4"
     ],
     "used_by": [

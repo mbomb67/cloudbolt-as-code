@@ -36,6 +36,12 @@ both create a node group the same way:
       schedule holds at zero that is switched to always on is restored from its
       saved size on the next job run, or at once by restore_held_nodegroups
       (Set AWS EKS Nodegroup Power Schedule Policy).
+  node_hourly_price / savings_report
+      What the power schedule saves: every off window of every node group is
+      recorded in the cluster's eks_schedule_savings parameter with the hourly
+      price of a node (the power_schedule_savings module, SHM-tcmqzxko, holds
+      the arithmetic), and savings_report reads it back for the Power Schedule
+      tab.
 
 The two plugins keep separate inputs because one plugin bound to both a
 resource action and a blueprint build item shares its input defaults between
@@ -51,6 +57,7 @@ this file and syncing, restart CloudBolt for the change to take effect.
 
 import json
 import time
+import zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -535,9 +542,9 @@ class NodegroupBusyError(RuntimeError):
     """EKS refused the change because another update is running on the node group."""
 
 
-def get_eks_client(resource):
+def cluster_handler_and_region(resource):
     """
-    EKS client for the cluster's account and region: the environment the
+    (AWS resource handler, region) of the cluster: the environment the
     cluster was ordered into (env_id), or the handler and region the build
     and discovery plugins store on the resource (aws_rh_id, aws_region).
     """
@@ -547,10 +554,15 @@ def get_eks_client(resource):
     env_id = values.get("env_id")
     if env_id:
         env = Environment.objects.get(id=int(str(env_id).strip()))
-        rh = env.resource_handler.cast()
-        return rh.get_boto3_client(env.aws_region, "eks")
+        return env.resource_handler.cast(), env.aws_region
     rh = AWSHandler.objects.get(id=int(str(values["aws_rh_id"]).strip()))
-    return rh.get_boto3_client(values["aws_region"], "eks")
+    return rh, values["aws_region"]
+
+
+def get_eks_client(resource):
+    """EKS client for the cluster's account and region."""
+    rh, region = cluster_handler_and_region(resource)
+    return rh.get_boto3_client(region, "eks")
 
 
 def list_nodegroups(client, cluster):
@@ -570,6 +582,24 @@ def list_nodegroups(client, cluster):
         if not token:
             break
     return sorted(names)
+
+
+def cluster_and_nodegroup(resource):
+    """
+    (cluster resource, node group name or None) for an action's resource. An
+    action started on a node group's own page receives the eks_nodegroup
+    sub-resource, which has none of the cluster's parameters; its cluster is
+    the parent, and the node group is the one the action was started on.
+    """
+    resource_type = getattr(resource, "resource_type", None)
+    parent = getattr(resource, "parent_resource", None)
+    if (
+        resource_type is not None
+        and resource_type.name == NODEGROUP_RESOURCE_TYPE
+        and parent is not None
+    ):
+        return parent, resource.name
+    return resource, None
 
 
 def nodegroup_subresource(cluster_resource, nodegroup_name):
@@ -774,6 +804,8 @@ RECURRING_JOB_NAME = "Scale AWS EKS Node Groups on Power Schedule"
 SCHEDULE_STATE_FIELD = "eks_schedule_state"
 SCHEDULE_LAST_APPLIED_FIELD = "eks_schedule_last_applied"
 SCHEDULE_SAVED_SIZES_FIELD = "eks_schedule_saved_sizes"
+SCHEDULE_SAVINGS_FIELD = "eks_schedule_savings"
+SCHEDULE_RATES_FIELD = "eks_schedule_node_rates"
 # A boundary is acted on only while it is at most this old, so a schedule set
 # in the evening does not shut the cluster down at once, and a missed tick is
 # still caught by the next one.
@@ -800,7 +832,25 @@ SCHEDULE_FIELDS = [
         "Node group sizes saved when the power schedule scaled them to zero, as JSON, "
         "restored at the next scheduled on.",
     ),
+    (
+        SCHEDULE_SAVINGS_FIELD,
+        "Power Schedule Savings",
+        "TXT",
+        "Ledger of the node-hours the power schedule kept off and what they would have "
+        "cost, as JSON; the Power Schedule tab draws it.",
+    ),
+    (
+        SCHEDULE_RATES_FIELD,
+        "Power Schedule Node Rates",
+        "STR",
+        "Optional hourly price of one node per instance type, used for power schedule "
+        "savings in place of the AWS list price, for example m5.large=0.07, m5.xlarge=0.14. "
+        "An entry for * prices every other instance type.",
+    ),
 ]
+# The ledger is JSON for the tab to draw, not something to read on the
+# resource's own page.
+HIDDEN_SCHEDULE_FIELDS = {SCHEDULE_SAVINGS_FIELD}
 
 
 def ensure_schedule_fields():
@@ -813,7 +863,7 @@ def ensure_schedule_fields():
                 "type": cf_type,
                 "description": description,
                 "required": False,
-                "show_as_attribute": True,
+                "show_as_attribute": name not in HIDDEN_SCHEDULE_FIELDS,
                 "show_on_servers": False,
             },
         )
@@ -877,6 +927,478 @@ def _store(resource, **values):
         resource.set_value_for_custom_field(name, value)
 
 
+# ---------------------------------------------------------------------------
+# Power schedule: what a node costs an hour
+# ---------------------------------------------------------------------------
+
+# The Price List Query API answers from us-east-1, eu-central-1 and
+# ap-south-1 only; the region of the product is a filter, not the endpoint.
+# https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html
+PRICING_ENDPOINT_REGION = "us-east-1"
+PRICE_CACHE_SECONDS = 24 * 3600
+SPOT_PRICE_CACHE_SECONDS = 3600
+PRICE_MISS_CACHE_SECONDS = 900
+SAVINGS_CURRENCY = "USD"
+
+
+def parse_rate_overrides(text):
+    """
+    {instance type: hourly price} from the eks_schedule_node_rates text, such
+    as "m5.large=0.07, m5.xlarge=0.14, *=0.05". Entries are separated by
+    commas, semicolons or new lines; one that cannot be read is skipped.
+    """
+    rates = {}
+    for part in str(text or "").replace(";", ",").replace("\n", ",").split(","):
+        name, _, value = part.partition("=")
+        try:
+            rate = float(value.strip().lstrip("$"))
+        except ValueError:
+            continue
+        if name.strip() and rate >= 0:
+            rates[name.strip()] = rate
+    return rates
+
+
+def on_demand_hourly_price(rh, region, instance_type):
+    """
+    The on-demand list price in USD of an hour of one Linux `instance_type`
+    in `region`, shared tenancy and no pre-installed software, or None when
+    AWS lists none. Needs pricing:GetProducts.
+    https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_pricing_GetProducts.html
+    The filter fields are the attribute names of the published EC2 price list:
+    https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.json
+    """
+    client = rh.get_boto3_client(PRICING_ENDPOINT_REGION, "pricing")
+    filters = [
+        {"Type": "TERM_MATCH", "Field": field, "Value": value}
+        for field, value in (
+            ("instanceType", instance_type),
+            ("regionCode", region),
+            ("operatingSystem", "Linux"),
+            ("tenancy", "Shared"),
+            ("preInstalledSw", "NA"),
+            ("capacitystatus", "Used"),
+        )
+    ]
+    page = client.get_products(
+        ServiceCode="AmazonEC2", Filters=filters, FormatVersion="aws_v1", MaxResults=100
+    )
+    prices = []
+    # Each PriceList element is a JSON string.
+    # https://docs.aws.amazon.com/boto3/latest/reference/services/pricing/client/get_products.html
+    for raw in page.get("PriceList", []):
+        product = json.loads(raw) if isinstance(raw, str) else raw
+        for term in product.get("terms", {}).get("OnDemand", {}).values():
+            for dimension in term.get("priceDimensions", {}).values():
+                if str(dimension.get("unit", "")).lower() not in ("hrs", "hours"):
+                    continue
+                try:
+                    price = float(dimension.get("pricePerUnit", {}).get(SAVINGS_CURRENCY))
+                except (TypeError, ValueError):
+                    continue
+                if price > 0:
+                    prices.append(price)
+    return min(prices) if prices else None
+
+
+def spot_hourly_price(rh, region, instance_type):
+    """
+    The current Linux Spot price in USD of an hour of one `instance_type` in
+    `region`, averaged over its availability zones, or None. The price list
+    has no Spot prices; a history request starting now returns the price in
+    effect in each zone. Needs ec2:DescribeSpotPriceHistory.
+    https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeSpotPriceHistory.html
+    """
+    client = rh.get_boto3_client(region, "ec2")
+    page = client.describe_spot_price_history(
+        InstanceTypes=[instance_type],
+        ProductDescriptions=["Linux/UNIX"],
+        StartTime=datetime.now(timezone.utc),
+        MaxResults=100,
+    )
+    latest = {}
+    for item in page.get("SpotPriceHistory", []):
+        zone = item.get("AvailabilityZone")
+        if zone not in latest or item.get("Timestamp") > latest[zone].get("Timestamp"):
+            latest[zone] = item
+    prices = []
+    for item in latest.values():
+        try:
+            prices.append(float(item.get("SpotPrice")))
+        except (TypeError, ValueError):
+            continue
+    return sum(prices) / len(prices) if prices else None
+
+
+def node_hourly_price(rh, region, instance_type, capacity_type="ON_DEMAND"):
+    """
+    (USD an hour, "list" or "spot") for one node, or (None, None) when no
+    price could be found. Looked up once a day per instance type (Spot once
+    an hour) and kept in CloudBolt's cache; a failed lookup is retried after
+    15 minutes. Never raises.
+    """
+    from django.core.cache import cache
+
+    spot = str(capacity_type or "").upper() == "SPOT"
+    source = "spot" if spot else "list"
+    key = f"eks_node_price:{source}:{region}:{instance_type}"
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage must not stop a price lookup
+        cached = None
+    if cached is not None:
+        return (cached, source) if cached > 0 else (None, None)
+    try:
+        lookup = spot_hourly_price if spot else on_demand_hourly_price
+        price = lookup(rh, region, instance_type)
+    except Exception as err:  # noqa: BLE001 - savings are optional, the schedule is not
+        logger.warning(f"no {source} price for {instance_type} in {region}: {err}")
+        price = None
+    try:
+        if price:
+            cache.set(key, price, SPOT_PRICE_CACHE_SECONDS if spot else PRICE_CACHE_SECONDS)
+        else:
+            cache.set(key, 0, PRICE_MISS_CACHE_SECONDS)
+    except Exception:  # noqa: BLE001
+        pass
+    return (price, source) if price else (None, None)
+
+
+def price_nodegroup(rh, region, nodegroup, overrides=None):
+    """
+    {"type", "rate", "source"} for one node of a node group as
+    DescribeNodegroup returns it. An entry in `overrides` for an instance
+    type (or for *) wins over AWS's price, source "override". A node group
+    with several instance types is priced at the cheapest of them. A node
+    group built from a launch template reports no instance types and gets no
+    price unless * is overridden. Never raises.
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_Nodegroup.html
+    """
+    overrides = overrides or {}
+    types = [t for t in (nodegroup.get("instanceTypes") or []) if t]
+    best = {"type": types[0] if types else None, "rate": None, "source": None}
+    for instance_type in types:
+        if instance_type in overrides:
+            rate, source = overrides[instance_type], "override"
+        elif "*" in overrides:
+            rate, source = overrides["*"], "override"
+        else:
+            rate, source = node_hourly_price(
+                rh, region, instance_type, nodegroup.get("capacityType")
+            )
+        if rate is not None and (best["rate"] is None or rate < best["rate"]):
+            best = {"type": instance_type, "rate": rate, "source": source}
+    if not types and "*" in overrides:
+        best = {"type": None, "rate": overrides["*"], "source": "override"}
+    return best
+
+
+# ---------------------------------------------------------------------------
+# Power schedule: the savings ledger
+# ---------------------------------------------------------------------------
+
+class _SavingsBook:
+    """
+    The cluster's savings ledger during one run of the schedule. Each method
+    logs and swallows its own failure: the ledger is bookkeeping, and a
+    missing power_schedule_savings module, an unreadable value or a failed
+    price lookup must never stop or fail a scheduled change.
+    """
+
+    def __init__(self, resource):
+        self.resource = resource
+        self.module = None
+        self.ledger = None
+        self.dirty = False
+        self._pricing = None
+        try:
+            from shared_modules import power_schedule_savings
+
+            self.module = power_schedule_savings
+            values = resource.get_cf_values_as_dict()
+            self.ledger = power_schedule_savings.load(values.get(SCHEDULE_SAVINGS_FIELD))
+            self.overrides = parse_rate_overrides(values.get(SCHEDULE_RATES_FIELD))
+            self.tz_name = schedule_times(resource)[2]
+        except Exception as err:  # noqa: BLE001
+            self.module = None
+            logger.warning(f"power schedule savings are not being recorded: {err}")
+
+    def _run(self, what, action):
+        if self.module is None:
+            return
+        try:
+            if action():
+                self.dirty = True
+        except Exception as err:  # noqa: BLE001
+            logger.warning(f"power schedule savings: could not record {what}: {err}")
+
+    def went_off(self, name, when, nodes, nodegroup):
+        """Node group `name` is at zero because of the schedule, since `when`."""
+
+        def action():
+            if not nodes:
+                return False
+            if name in self.ledger["open"] and not self.module.is_closing(self.ledger, name):
+                return False
+            if self._pricing is None:
+                self._pricing = cluster_handler_and_region(self.resource)
+            price = price_nodegroup(self._pricing[0], self._pricing[1], nodegroup, self.overrides)
+            return self.module.open_window(
+                self.ledger, name, when, nodes, price["type"], price["rate"], price["source"]
+            )
+
+        self._run(f"{name} off", action)
+
+    def restoring(self, name, when):
+        """The node group's restore was requested at `when`: the window ends there."""
+        self._run(f"{name} restoring", lambda: self.module.mark_closing(self.ledger, name, when))
+
+    def restored(self, name):
+        """The restore finished: count the window."""
+
+        def action():
+            if name not in self.ledger["open"]:
+                return False
+            self.module.close_window(self.ledger, name, self.tz_name)
+            return True
+
+        self._run(f"{name} restored", action)
+
+    def not_held(self, name):
+        """
+        The node group has nodes again without a restore from this run. When
+        an earlier run requested the restore the window counts up to that
+        request; otherwise someone scaled it up by hand at an unknown time,
+        and the window is dropped rather than guessed at.
+        """
+
+        def action():
+            if name not in self.ledger["open"]:
+                return False
+            credit = self.module.is_closing(self.ledger, name)
+            self.module.close_window(self.ledger, name, self.tz_name, credit=credit)
+            return True
+
+        self._run(f"{name} not held", action)
+
+    def keep_only(self, names):
+        """Drop windows of node groups that no longer exist."""
+
+        def action():
+            gone = [name for name in self.ledger["open"] if name not in names]
+            for name in gone:
+                self.module.close_window(self.ledger, name, self.tz_name, credit=False)
+            return bool(gone)
+
+        self._run("removed node groups", action)
+
+    def save(self, when, applied=None):
+        """
+        Write the ledger when it changed. `applied` is "off" once every node
+        group is at zero: what is then held off becomes the baseline the
+        projection uses.
+        """
+
+        def action():
+            if applied == "off" and self.ledger["open"]:
+                groups = {
+                    name: {key: entry.get(key) for key in ("nodes", "type", "rate", "source")}
+                    for name, entry in self.ledger["open"].items()
+                }
+                self.module.set_baseline(self.ledger, groups, when)
+                self.dirty = True
+            if not self.dirty:
+                return False
+            self.module.prune(self.ledger)
+            _store(self.resource, **{SCHEDULE_SAVINGS_FIELD: self.module.dump(self.ledger)})
+            self.dirty = False
+            return False
+
+        self._run("the ledger", action)
+
+
+def _not_held_nodegroups(cluster_resource):
+    """
+    Names of node groups the schedule cannot be holding at zero, from the
+    cluster's sub-resources: those showing a desired size above zero, and
+    those whose only records are no longer active (the node group was
+    deleted). A node group with no sub-resource at all is not named.
+    """
+    running, active, retired = set(), set(), set()
+    for sub_resource in Resource.objects.filter(
+        parent_resource=cluster_resource, resource_type__name=NODEGROUP_RESOURCE_TYPE
+    ):
+        if sub_resource.lifecycle != "ACTIVE":
+            retired.add(sub_resource.name)
+            continue
+        active.add(sub_resource.name)
+        try:
+            desired = int(sub_resource.get_cf_values_as_dict().get("eks_nodegroup_desired_size") or 0)
+        except (TypeError, ValueError):
+            continue
+        if desired > 0:
+            running.add(sub_resource.name)
+    return running | (retired - active)
+
+
+def current_baseline(cluster_resource):
+    """
+    {node group: {"nodes", "type", "rate", "source"}} of what runs now, read
+    from AWS and priced, for a cluster the schedule has not turned off yet.
+    Node groups set to always on are left out: the schedule never stops them.
+    Kept in CloudBolt's cache for an hour. Raises when AWS cannot be read.
+    """
+    from django.core.cache import cache
+
+    rates_text = str(cluster_resource.get_cf_values_as_dict().get(SCHEDULE_RATES_FIELD) or "")
+    # The rates are part of the key, so a changed override shows at once.
+    key = f"eks_schedule_baseline:{cluster_resource.id}:{zlib.crc32(rates_text.encode())}"
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001
+        cached = None
+    if cached is not None:
+        return cached
+    rh, region = cluster_handler_and_region(cluster_resource)
+    client = rh.get_boto3_client(region, "eks")
+    cluster = cluster_name(cluster_resource)
+    overrides = parse_rate_overrides(rates_text)
+    groups = {}
+    for name in list_nodegroups(client, cluster):
+        nodegroup = client.describe_nodegroup(clusterName=cluster, nodegroupName=name)["nodegroup"]
+        nodes = int(nodegroup.get("scalingConfig", {}).get("desiredSize") or 0)
+        if nodegroup_policy(cluster_resource, name) == cluster_power_schedule.POLICY_ALWAYS_ON:
+            continue
+        if nodes > 0:
+            groups[name] = dict(price_nodegroup(rh, region, nodegroup, overrides), nodes=nodes)
+    try:
+        cache.set(key, groups, 3600)
+    except Exception:  # noqa: BLE001
+        pass
+    return groups
+
+
+def savings_report(cluster_resource, now_utc=None, lookahead_days=30):
+    """
+    What the power schedule has saved and is set to save, for a UI; never
+    raises. Keys: available (False when the power_schedule_savings module is
+    missing or the ledger could not be read), currency, amount and
+    month_amount (to date and this calendar month in the schedule's zone),
+    node_hours, unpriced_node_hours, first_day (ISO date or None), series
+    ([(ISO date, cumulative amount)] to today), hourly (what an hour off
+    avoids), unpriced_nodes, monthly_projection, projected ([(ISO date,
+    cumulative amount)] from today ahead; empty without a schedule that has
+    both on and off times), groups ([{"name", "nodes", "type", "rate",
+    "source"}] the projection is built on), groups_from ("held" while the
+    schedule holds them at zero, "last_off" for the sizes at the last
+    scheduled off, "live" for what runs now, None when unknown), always_on
+    (names left out of groups because they are set to always on now).
+    """
+    report = {
+        "available": False,
+        "currency": SAVINGS_CURRENCY,
+        "amount": 0.0,
+        "month_amount": 0.0,
+        "node_hours": 0.0,
+        "unpriced_node_hours": 0.0,
+        "first_day": None,
+        "series": [],
+        "hourly": 0.0,
+        "unpriced_nodes": 0,
+        "monthly_projection": 0.0,
+        "projected": [],
+        "groups": [],
+        "groups_from": None,
+        "always_on": [],
+    }
+    try:
+        from shared_modules import power_schedule_savings as savings
+
+        now_utc = now_utc or datetime.now(timezone.utc)
+        values = cluster_resource.get_cf_values_as_dict()
+        ledger = savings.load(values.get(SCHEDULE_SAVINGS_FIELD))
+        on_times, off_times, tz_name = schedule_times(cluster_resource)
+        try:
+            today = now_utc.astimezone(ZoneInfo(tz_name)).date() if tz_name else now_utc.date()
+        except Exception:  # noqa: BLE001 - an unknown zone name
+            today = now_utc.date()
+        view = savings.accrued(ledger, now_utc, tz_name, _not_held_nodegroups(cluster_resource))
+        totals = savings.summary(view, today)
+        report.update(
+            available=True,
+            amount=totals["amount"],
+            month_amount=totals["month_amount"],
+            node_hours=totals["node_hours"],
+            unpriced_node_hours=totals["unpriced_node_hours"],
+            first_day=totals["first_day"],
+            series=totals["series"],
+        )
+    except Exception as err:  # noqa: BLE001 - a report must not break a page
+        logger.warning(f"power schedule savings unavailable: {err}")
+        return report
+
+    try:
+        held = {n: e for n, e in ledger["open"].items() if not savings.is_closing(ledger, n)}
+        groups, groups_from = {}, None
+        if values.get(SCHEDULE_STATE_FIELD) == "off" and held:
+            groups, groups_from = held, "held"
+        elif (ledger.get("baseline") or {}).get("groups"):
+            groups, groups_from = ledger["baseline"]["groups"], "last_off"
+        elif tz_name:
+            groups, groups_from = current_baseline(cluster_resource), "live"
+        # A node group set to always on since those sizes were recorded is no
+        # longer stopped, so it saves nothing from here on.
+        try:
+            always_on = {
+                name
+                for name, policy in nodegroup_policies(cluster_resource).items()
+                if policy == cluster_power_schedule.POLICY_ALWAYS_ON
+            }
+        except Exception:  # noqa: BLE001 - the projection then counts every group
+            always_on = set()
+        report["always_on"] = sorted(name for name in groups if name in always_on)
+        groups = {name: entry for name, entry in groups.items() if name not in always_on}
+        hourly, unpriced_nodes = savings.hourly_amount(groups)
+        off_hours = savings.off_hours_by_weekday(on_times, off_times) if tz_name else [0.0] * 7
+        report.update(
+            hourly=hourly,
+            unpriced_nodes=unpriced_nodes,
+            monthly_projection=savings.monthly_projection(off_hours, hourly),
+            groups=[
+                {
+                    "name": name,
+                    "nodes": int(entry.get("nodes") or 0),
+                    "type": entry.get("type"),
+                    "rate": entry.get("rate"),
+                    "source": entry.get("source"),
+                }
+                for name, entry in sorted(groups.items())
+            ],
+            groups_from=groups_from if groups else None,
+        )
+        if hourly > 0 and sum(off_hours) > 0:
+            report["projected"] = savings.projection(
+                off_hours, hourly, totals["amount"], today, lookahead_days
+            )
+    except Exception as err:  # noqa: BLE001 - the measured figures still stand
+        logger.warning(f"power schedule projection unavailable: {err}")
+    return report
+
+
+def _saved_desired(saved, name):
+    """The desired size saved for a node group, or None when the entry is not the dict the engine writes."""
+    entry = saved.get(name)
+    return entry.get("desired") if isinstance(entry, dict) else None
+
+
+def _refresh_quietly(cluster_resource, name, nodegroup, progress):
+    """Refresh the node group's sub-resource; a failure is logged, never raised."""
+    try:
+        refresh_nodegroup_subresource(cluster_resource, name, nodegroup, progress)
+    except Exception as err:  # noqa: BLE001
+        logger.warning(f"could not refresh the sub-resource of node group {name}: {err}")
+
+
 def _blank_result(cluster, action="none", boundary=None):
     return {
         "cluster": cluster,
@@ -904,7 +1426,21 @@ def _new_plan(cluster_resource, now_utc):
         "kind": None,
         "when": None,
         "now": now_utc,
+        "book": None,
     }
+
+
+def _plan_book(plan):
+    """The plan's savings ledger, opened on first use."""
+    if plan["book"] is None:
+        plan["book"] = _SavingsBook(plan["resource"])
+    return plan["book"]
+
+
+def _save_book(plan):
+    """Write the plan's savings ledger when one was opened and changed."""
+    if plan.get("book") is not None:
+        plan["book"].save(plan["now"])
 
 
 def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_BOUNDARY_AGE):
@@ -929,6 +1465,9 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
     effect on the next run; result["action"] is "restore" when that is all
     that happened.
     https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupConfig.html
+
+    Each node group's off window is recorded in the savings ledger as the
+    changes are seen (plan["book"]); that bookkeeping never fails a change.
     """
     progress = progress or set_progress
     plan = _new_plan(cluster_resource, now_utc)
@@ -958,11 +1497,15 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
     if result["action"] == "none" and (plan["pending"] or result["errors"]):
         result["action"] = "restore"
     if not due:
+        _save_book(plan)
         return plan
     if not _prepare_plan(plan):
+        _save_book(plan)
         return plan
     client = plan["client"]
     saved = plan["saved"]
+    book = _plan_book(plan)
+    book.keep_only(plan["names"])
 
     for name in plan["names"]:
         if name in restored:
@@ -978,19 +1521,30 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
             desired = int(scaling.get("desiredSize") or 0)
             if kind == "off":
                 if desired == 0:
+                    if name in saved:
+                        # An earlier run asked for zero and it has now happened.
+                        _refresh_quietly(cluster_resource, name, nodegroup, progress)
+                        book.went_off(name, now_utc, _saved_desired(saved, name), nodegroup)
                     result["skipped"].append(name)
                     continue
+                # It has nodes, so any window still on the books ended at an
+                # unknown time (an "on" that never ran, a scale-up by hand):
+                # settle it before this off starts a new one.
+                book.not_held(name)
                 saved[name] = {"min": minimum, "desired": desired}
                 _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(saved)})
                 target = {"minSize": 0, "maxSize": maximum, "desiredSize": 0}
             else:
                 memo = saved.get(name)
                 if memo is None:
+                    book.not_held(name)
                     result["skipped"].append(name)
                     continue
                 if desired > 0:
                     saved.pop(name, None)
                     _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(saved)})
+                    _refresh_quietly(cluster_resource, name, nodegroup, progress)
+                    book.not_held(name)
                     result["skipped"].append(name)
                     continue
                 target = _restore_target(memo, maximum)
@@ -999,6 +1553,8 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
                 clusterName=cluster, nodegroupName=name, scalingConfig=target
             )["update"]
             plan["pending"].append({"name": name, "update": update})
+            if kind == "on":
+                book.restoring(name, now_utc)
         except ClientError as err:
             code = err.response.get("Error", {}).get("Code", "")
             note = "has an update in progress" if code == "ResourceInUseException" else "was refused"
@@ -1010,6 +1566,7 @@ def start_power_schedule(cluster_resource, now_utc, progress=None, max_age=MAX_B
             f"Node group(s) {', '.join(result['kept_on'])} on {cluster} stay on in off hours "
             "(power schedule policy: always on)"
         )
+    _save_book(plan)
     return plan
 
 
@@ -1078,6 +1635,7 @@ def _start_restores(plan, only=None, progress=None):
             if desired > 0:
                 plan["saved"].pop(name, None)
                 _store(cluster_resource, **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"])})
+                _plan_book(plan).not_held(name)
                 continue
             target = _restore_target(plan["saved"][name], maximum)
             progress(
@@ -1088,6 +1646,7 @@ def _start_restores(plan, only=None, progress=None):
                 clusterName=cluster, nodegroupName=name, scalingConfig=target
             )["update"]
             plan["pending"].append({"name": name, "update": update, "restore": True})
+            _plan_book(plan).restoring(name, plan["now"])
         except ClientError as err:
             code = err.response.get("Error", {}).get("Code", "")
             note = "has an update in progress" if code == "ResourceInUseException" else "was refused"
@@ -1123,6 +1682,7 @@ def finish_power_schedules(
     seconds for the whole run. Completed updates refresh the node group
     sub-resource (and, for "on" or a restore, clear its saved sizes). A cluster is stamped
     as applied only when none of its node groups failed or is still scaling.
+    Each plan's savings ledger is written last.
     A failure is an error; an update still running at the deadline is listed
     under "waiting" (checked on the next run) and becomes an error only when
     the next run, 15 minutes later, would fall outside max_age.
@@ -1163,9 +1723,20 @@ def finish_power_schedules(
                     clusterName=cluster, nodegroupName=name
                 )["nodegroup"]
                 refresh_nodegroup_subresource(plan["resource"], name, nodegroup, progress)
+                book = plan.get("book")
                 if plan["kind"] == "on" or item.get("restore"):
                     plan["saved"].pop(name, None)
                     _store(plan["resource"], **{SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"])})
+                    if book is not None:
+                        book.restored(name)
+                elif book is not None:
+                    # Counted from when the nodes are gone, not from the request.
+                    book.went_off(
+                        name,
+                        datetime.now(timezone.utc),
+                        _saved_desired(plan["saved"], name),
+                        nodegroup,
+                    )
                 result["changed"].append(name)
             except Exception as err:  # noqa: BLE001
                 result["errors"].append(f"{cluster}/{name}: {err}")
@@ -1190,7 +1761,8 @@ def finish_power_schedules(
     results = []
     for plan in plans:
         result = plan["result"]
-        if plan["kind"] and not result["errors"] and not result["waiting"]:
+        applied = bool(plan["kind"] and not result["errors"] and not result["waiting"])
+        if applied:
             _store(
                 plan["resource"],
                 **{
@@ -1199,6 +1771,8 @@ def finish_power_schedules(
                     SCHEDULE_SAVED_SIZES_FIELD: json.dumps(plan["saved"]),
                 },
             )
+        if plan.get("book") is not None:
+            plan["book"].save(plan["now"], plan["kind"] if applied else None)
         results.append(result)
     return results
 
