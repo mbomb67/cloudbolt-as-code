@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
-from django.http import Http404
+from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 
@@ -45,7 +45,6 @@ from extensions.views import tab_extension, TabExtensionDelegate
 from resources.models import Resource
 from utilities.decorators import dialog_view
 from utilities.logger import ThreadLogger
-from utilities.views import redirect_ajax
 from utilities.permissions import resource_action_permitted
 
 logger = ThreadLogger(__name__)
@@ -423,7 +422,9 @@ def edit_pool_schedule(request, resource_id, pool_id):
             target = "{}?schedule={}{}".format(
                 cluster.get_absolute_url(), int(datetime.now().timestamp()), CLUSTER_TAB_HASH
             )
-            return redirect_ajax(target)
+            # dialog_view turns a redirect response into the JSON the dialog
+            # script follows; any other response object is not accepted.
+            return HttpResponseRedirect(target)
     else:
         form = form_class(resource=pool)
 
