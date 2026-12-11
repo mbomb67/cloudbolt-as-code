@@ -1,0 +1,63 @@
+{
+    "action_inputs": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "The node pool to set the power schedule policy of, as GKE lists it, with its current scaling and policy.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-qkicnrfx",
+            "label": "Node Pool",
+            "name": "gke_policy_pool",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Follow cluster schedule scales the pool to zero at the cluster's scheduled off and back at the next on; Always on never scales it down.",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-m1yx1kpo",
+            "label": "Power Schedule Policy",
+            "name": "gke_policy_value",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
+        }
+    ],
+    "action_inputs_sequence": [
+        "gke_policy_pool",
+        "gke_policy_value"
+    ],
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-4yw92b8x",
+            "shared_modules/SHM-afng2znd",
+            "shared_modules/SHM-uvuwh2u4"
+        ]
+    },
+    "description": "Sets whether a GKE cluster's power schedule scales a node pool to zero (follow) or never scales it down (always on), restoring a pool the schedule holds at zero when it becomes always on.",
+    "id": "OHK-wgv5b57s",
+    "last_updated": "2026-12-10",
+    "max_retries": 0,
+    "name": "Set GKE Node Pool Power Schedule Policy",
+    "resource_technologies": [],
+    "script_filename": "OHK-wgv5b57s_script.py",
+    "shared": true,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

@@ -1,9 +1,10 @@
 # AI RAG Sandbox (XUI)
 
-Adds a **Sandbox** tab to resources of type `rag_sandbox` ("AI RAG Sandbox"), built by [BP-8q96hrmd](../../blueprints/BP-8q96hrmd/).
+Adds a **Sandbox** tab to resources of type `rag_sandbox` ("AI RAG Sandbox"), built by [BP-8q96hrmd](../../blueprints/BP-8q96hrmd/). On CloudBolt 2026.1.73 and later it takes the built-in Overview tab's place; on older versions it follows the built-in tabs.
 
 ## What the tab shows
 - A header with the resource name, a **Ready** or **Installing** pill, and an **Open chat** button.
+- Under the title, the resource's CloudBolt fields in one row, as on Overview: owner, group, status, installed, labels (with the edit pencil when the viewer may manage labels) and rate.
 - Compact cards for the GPU size, document count, chunk count and lease (expiry date and days left).
 - Endpoints: chat URL, the OpenAI-compatible endpoint with a copy button, chat and embedding models, stack versions.
 - Ingestion: last status and time (in your local time), the document bucket and region.

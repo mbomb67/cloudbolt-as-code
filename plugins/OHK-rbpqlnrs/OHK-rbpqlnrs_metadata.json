@@ -1,10 +1,11 @@
 {
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-uj1izdsm"
+            "shared_modules/SHM-uj1izdsm",
+            "shared_modules/SHM-tcmqzxko"
         ]
     },
-    "description": "Scales the node groups of every active AWS EKS cluster to zero at its power schedule's off times and restores their sizes at its on times.",
+    "description": "Scales the node groups of every active AWS EKS cluster to zero at its power schedule's off times and restores their sizes at its on times, except node groups set to always on.",
     "id": "OHK-rbpqlnrs",
     "max_retries": 0,
     "name": "Scale AWS EKS Node Groups on Power Schedule",

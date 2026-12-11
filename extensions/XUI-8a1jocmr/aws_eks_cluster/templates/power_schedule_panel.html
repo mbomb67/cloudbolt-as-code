@@ -26,6 +26,19 @@
 </div>
 {% endif %}
 
+{% if all_always_on %}
+<div class="eks-banner eks-banner-info">
+  <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+  <div class="eks-banner-body">
+    <div class="eks-banner-t">{% trans "This schedule has no effect" %}</div>
+    <div class="eks-banner-s">{% trans "Every node group is set to Always on, so the schedule never scales the cluster down. Set a node group to Follow cluster schedule to include it." %}</div>
+  </div>
+  {% if policy_url %}
+  <a class="btn btn-sm btn-primary open-dialog eks-banner-btn" href="{{ policy_url }}">{% trans "Set node group policy" %}</a>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="eks-ps">
 <div class="eks-ps-block">
 <div class="eks-ps-top">
@@ -70,6 +83,11 @@
         {% if status.saved %}<div class="eks-hint">{% trans "Sizes saved for the next start (desired nodes)" %}: {{ status.saved|join:", " }}</div>{% endif %}
       </div>
       <div>
+        <div class="k">{% trans "Stay on in off hours" %}</div>
+        <div class="v">{% if stay_on %}<span>{{ stay_on|join:", " }}</span>{% else %}<span class="eks-muted">{% trans "None, every node group is scaled" %}</span>{% endif %}</div>
+        {% if policy_url %}<div class="eks-hint"><a class="open-dialog" href="{{ policy_url }}">{% trans "Set node group policy" %}</a></div>{% endif %}
+      </div>
+      <div>
         <div class="k">{% trans "Next change" %}</div>
         <div class="v">{% if status.next %}<span>{{ status.next }}</span>{% else %}<span class="eks-muted">&mdash;</span>{% endif %}</div>
       </div>
@@ -92,10 +110,48 @@
   {% endif %}
 </div>
 
+{% if savings %}
+<div class="eks-card eks-ps-wide">
+  <div class="eks-card-h"><span class="eks-card-t">{% trans "Savings" %}</span></div>
+  <div class="eks-body eks-ps-figs">
+    <div>
+      <div class="k">{% trans "Saved to date" %}</div>
+      <div class="eks-fig">{{ savings.amount }}</div>
+      {% if savings.saved_hint %}<div class="eks-hint">{{ savings.saved_hint }}</div>{% endif %}
+    </div>
+    <div>
+      <div class="k">{% trans "Saved this month" %}</div>
+      <div class="eks-fig">{{ savings.month_amount }}</div>
+    </div>
+    <div>
+      <div class="k">{% trans "Projected per month" %}</div>
+      <div class="eks-fig">{% if savings.projection %}{{ savings.projection }}{% else %}<span class="eks-muted">&mdash;</span>{% endif %}</div>
+      {% if savings.projected_hint %}<div class="eks-hint">{{ savings.projected_hint }}</div>{% endif %}
+    </div>
+  </div>
+  {% if savings.chart %}
+  <div class="eks-ps-chart-h">
+    <div class="v">{% trans "Cumulative savings" %}</div>
+    <div class="eks-hint">{% trans "What the hours the schedule kept the nodes off would have cost so far, and what the schedule is set to avoid over the next 30 days." %}</div>
+  </div>
+  <div class="eks-ps-chart" data-eks-ps-chart role="img" aria-label="{% trans 'Cumulative savings by day, measured to today and projected for the next 30 days' %}"></div>
+  {{ savings.chart|json_script:"eksx-ps-savings-data" }}
+  {% else %}
+  <div class="eks-empty">{% trans "Savings appear here after the first scheduled off." %}</div>
+  {% endif %}
+  <div class="eks-note">
+    {% blocktrans with basis=savings.basis %}Compute at {{ basis }}{% endblocktrans %}{% if savings.prices %} ({{ savings.prices }}){% endif %}.
+    {% trans "The control plane, EBS volumes and load balancers keep billing and are not counted, and nodes covered by a Savings Plan or Reserved Instances save nothing while off." %}
+    {% if savings.projected_from %}{% blocktrans with basis=savings.projected_from %}The projection uses {{ basis }}.{% endblocktrans %}{% endif %}
+    {% if savings.notes %}{{ savings.notes }}{% endif %}
+  </div>
+</div>
+{% endif %}
+
 <div class="eks-card eks-ps-help">
   <div class="eks-card-h"><span class="eks-card-t">{% trans "What the schedule does" %}</span></div>
   <ul class="eks-steps">
-    <li>{% trans "At an off time every node group is scaled to zero and all pods stop." %}</li>
+    <li>{% trans "At an off time every node group is scaled to zero and all pods stop, except node groups set to Always on." %}</li>
     <li>{% trans "At an on time the previous sizes are restored, and pods owned by Deployments, StatefulSets and DaemonSets start again. Standalone pods and running jobs do not come back." %}</li>
     <li>{% trans "The control plane, EBS volumes and load balancers keep billing while the nodes are off." %}</li>
     <li>{% trans "A manual scale-up outside hours stays until the next scheduled change." %}</li>

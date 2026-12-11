@@ -11,6 +11,23 @@ from utilities.logger import ThreadLogger
 logger = ThreadLogger(__name__)
 
 
+def cluster_and_nodegroup(resource):
+    """
+    (cluster resource, node group name or None). An action started on a node
+    group's own page receives the eks_nodegroup sub-resource; its cluster is
+    the parent.
+    """
+    resource_type = getattr(resource, "resource_type", None)
+    parent = getattr(resource, "parent_resource", None)
+    if (
+        resource_type is not None
+        and resource_type.name == "eks_nodegroup"
+        and parent is not None
+    ):
+        return parent, resource.name
+    return resource, None
+
+
 def generate_options_for_delete_nodegroup(server=None, **kwargs):
     """
     The cluster's node groups, as the eks_nodegroup sub-resources CloudBolt
@@ -21,6 +38,7 @@ def generate_options_for_delete_nodegroup(server=None, **kwargs):
     if resource is None:
         return []
 
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
     options = []
 
     for sub_resource in Resource.objects.filter(
@@ -28,6 +46,8 @@ def generate_options_for_delete_nodegroup(server=None, **kwargs):
         resource_type__name="eks_nodegroup",
         lifecycle="ACTIVE",
     ).order_by("name"):
+        if only_nodegroup is not None and sub_resource.name != only_nodegroup:
+            continue
         status = sub_resource.get_cf_values_as_dict().get(
             "eks_nodegroup_resource_status", ""
         )
@@ -96,13 +116,23 @@ def delete_nodegroup(job, nodegroup_object, resource, client):
 
 
 def run(job, resource, **kwargs):
+    started_on = resource
+    resource, only_nodegroup = cluster_and_nodegroup(resource)
+
     set_progress(f"Deleting a node group from cluster {resource.name}.")
 
     delete_nodegroup_object = "{{delete_nodegroup}}"
 
-    client, _ = get_boto_client(resource.env_id, "eks")
-
     nodegroup_object = Resource.objects.get(id=int(delete_nodegroup_object))
+    if only_nodegroup is not None and nodegroup_object.id != started_on.id:
+        return (
+            "FAILURE",
+            "",
+            f"This action was started on node group {only_nodegroup}, so it cannot "
+            f"delete {nodegroup_object.name}.",
+        )
+
+    client, _ = get_boto_client(resource.env_id, "eks")
 
     # delete node group
     delete_nodegroup(job, nodegroup_object, resource, client)

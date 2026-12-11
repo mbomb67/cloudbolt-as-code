@@ -7,7 +7,7 @@ Node Group build item uses too.
 """
 
 from resources.models import Resource
-from shared_modules import eks_nodegroups
+from shared_modules import cluster_power_schedule, eks_nodegroups
 from shared_modules.eks_nodegroups import AMI_FAMILIES, get_boto_client
 from utilities.logger import ThreadLogger
 
@@ -127,6 +127,13 @@ def generate_options_for_instance_type(server=None, control_value=None, **kwargs
     return sorted(options, key=lambda tup: tup[1].lower())
 
 
+def generate_options_for_power_schedule_policy(server=None, **kwargs):
+    return {
+        "initial_value": cluster_power_schedule.POLICY_FOLLOW,
+        "options": cluster_power_schedule.POOL_POLICY_OPTIONS,
+    }
+
+
 def run(job, resource, **kwargs):
     try:
         eks_nodegroups.add_nodegroup(
@@ -139,6 +146,7 @@ def run(job, resource, **kwargs):
             min_size="{{ min_nodes }}",
             max_size="{{ max_nodes }}",
             desired_size="{{ desired_nodes }}",
+            power_schedule_policy="{{ power_schedule_policy }}",
         )
     except RuntimeError as err:
         return "FAILURE", "", str(err)

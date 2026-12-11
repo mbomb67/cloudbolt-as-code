@@ -1,10 +1,11 @@
 {
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-4yw92b8x"
+            "shared_modules/SHM-4yw92b8x",
+            "shared_modules/SHM-uvuwh2u4"
         ]
     },
-    "description": "Makes a GKE cluster follow CloudBolt's power schedule by resizing its node pools to zero at the off times and restoring their sizes and autoscaling at the on times.",
+    "description": "Makes a GKE cluster follow CloudBolt's power schedule by resizing its node pools to zero at the off times and restoring their sizes and autoscaling at the on times, except pools set to always on.",
     "id": "SHM-afng2znd",
     "label": "GKE Power Schedule",
     "max_retries": 0,

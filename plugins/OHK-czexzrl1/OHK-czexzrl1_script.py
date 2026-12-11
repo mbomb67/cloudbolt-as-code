@@ -17,7 +17,9 @@ from shared_modules.azure_aks import (
     cluster_for_resource,
     require_running,
     pool_label,
+    pool_is_stopped,
     remove_pool_sub_resource,
+    stopped_pool_message,
 )
 from utilities.logger import ThreadLogger
 
@@ -96,12 +98,18 @@ def run(job, resource, **kwargs):
             "Add another System pool with Add AKS Node Pool before deleting this one.",
         )
 
+    stopped = pool_is_stopped(pool)
     set_progress(f"Deleting node pool {pool_label(pool)} from '{cluster.name}'...")
     try:
         existed = cluster.delete_pool(name)
     except AKSError as exc:
         logger.exception("AKS node pool delete failed")
-        return "FAILURE", "", f"AKS could not delete node pool '{name}': {exc}"
+        hint = ""
+        if stopped:
+            # AKS does not document deleting a stopped node pool.
+            # https://learn.microsoft.com/en-us/azure/aks/start-stop-nodepools
+            hint = " " + (stopped_pool_message(resource, name) or f"Node pool '{name}' is stopped.")
+        return "FAILURE", "", f"AKS could not delete node pool '{name}': {exc}{hint}"
 
     removed = remove_pool_sub_resource(resource, name)
     if removed:

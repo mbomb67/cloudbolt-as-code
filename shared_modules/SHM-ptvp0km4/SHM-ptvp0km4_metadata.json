@@ -1,5 +1,10 @@
 {
-    "description": "ARM client, cluster and node pool operations, orchestrator registration, role-assignment helpers, the default baseline, and stop, start and power schedule helpers for Azure Kubernetes Service content.",
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-uvuwh2u4"
+        ]
+    },
+    "description": "ARM client, cluster and node pool operations, orchestrator registration, role-assignment helpers, the default baseline, and stop, start, node pool power policy and power schedule helpers for Azure Kubernetes Service content.",
     "id": "SHM-ptvp0km4",
     "label": "Azure AKS",
     "max_retries": 0,

@@ -44,7 +44,8 @@ Namespace blueprint (BP-e4c0q58z):
 - Power Schedule: CloudBolt's own weekly power schedule for the cluster, with
   the state the node-group scheduling job last applied (eks_nodegroups shared
   module); the Cluster and Node groups tabs note when it holds the node groups
-  at zero. The add-on table also lists default add-ons that are self-managed
+  at zero, and which node groups are set to stay on in off hours. The Node
+  groups table marks those. The add-on table also lists default add-ons that are self-managed
   or missing (eks_addons shared module) with an Install cluster add-ons button.
 
 Every button starts one of the blueprint's resource actions as a CloudBolt
@@ -103,7 +104,12 @@ from utilities.decorators import dialog_view
 from utilities.logger import ThreadLogger
 from utilities.permissions import resource_action_permitted
 
-from xui.aws_eks_cluster.forms import AddGroupsForm, ScaleNodegroupForm, UpgradeAddonForm
+from xui.aws_eks_cluster.forms import (
+    AddGroupsForm,
+    NodegroupPolicyForm,
+    ScaleNodegroupForm,
+    UpgradeAddonForm,
+)
 
 logger = ThreadLogger(__name__)
 
@@ -120,6 +126,7 @@ ACTION_ADD_NODEGROUP = "Add AWS EKS Nodegroup"
 ACTION_LIST_NODEGROUPS = "List AWS EKS Nodegroup"
 ACTION_DELETE_NODEGROUP = "Delete AWS EKS Nodegroup"
 ACTION_SCALE_NODEGROUP = "Scale AWS EKS Nodegroup"
+ACTION_SET_NODEGROUP_POLICY = "Set AWS EKS Nodegroup Power Schedule Policy"
 ACTION_UPGRADE_NODEGROUP = "Upgrade AWS EKS Nodegroup"
 ACTION_UPDATE_ADDON = "Update AWS EKS Add-on"
 ACTION_CREATE_NAMESPACE = "Create AWS EKS Namespace"
@@ -747,6 +754,46 @@ def _asg_counts(resource, asg_names, warnings):
     return counts
 
 
+# A node group's power schedule policy lives on its eks_nodegroup sub-resource
+# (eks_nodegroups.nodegroup_policies); only this value changes how the page looks.
+POLICY_ALWAYS_ON = "always_on"
+POLICY_FOLLOW = "follow"
+
+
+def _nodegroup_policies(resource):
+    """{node group name: policy} for the cluster's tracked node groups, from
+    the database only; {} when the eks_nodegroups module (or this function, on
+    an older copy) is not on this CloudBolt, so every node group counts as
+    following the schedule."""
+    try:
+        from shared_modules.eks_nodegroups import nodegroup_policies
+    except ImportError:
+        return {}
+    except Exception:
+        logger.warning("The eks_nodegroups shared module could not be imported", exc_info=True)
+        return {}
+    try:
+        return nodegroup_policies(resource)
+    except Exception:
+        logger.exception("Node group power schedule policies failed for resource %s", resource.id)
+        return {}
+
+
+def _every_nodegroup_always_on(resource, policies):
+    """True only when AWS lists node groups and every one is set to always on
+    (a node group without a sub-resource follows the schedule). AWS is called
+    only when some tracked node group is always on; False when the list cannot
+    be read."""
+    if POLICY_ALWAYS_ON not in policies.values():
+        return False
+    try:
+        names = _paginate(_client(resource).list_nodegroups, "nodegroups", clusterName=_cluster_name(resource))
+    except Exception:
+        logger.warning("Could not list node groups of resource %s", resource.id, exc_info=True)
+        return False
+    return bool(names) and all(policies.get(n) == POLICY_ALWAYS_ON for n in names)
+
+
 def _nodegroups_context(resource, profile):
     client = _client(resource)
     name = _cluster_name(resource)
@@ -759,20 +806,25 @@ def _nodegroups_context(resource, profile):
         client.describe_nodegroup(clusterName=name, nodegroupName=nodegroup_name)["nodegroup"]
         for nodegroup_name in sorted(_paginate(client.list_nodegroups, "nodegroups", clusterName=name))
     ]
-    tracked = set(
-        Resource.objects.filter(
+    # Node group name -> its eks_nodegroup sub-resource, whose page carries
+    # the node group's parameters, jobs and history.
+    tracked = {
+        sub.name: sub
+        for sub in Resource.objects.filter(
             parent_resource=resource,
             resource_type__name=NODEGROUP_RESOURCE_TYPE,
             lifecycle="ACTIVE",
-        ).values_list("name", flat=True)
-    )
+        )
+    }
 
     def asg_names(group):
         return [a["name"] for a in (group.get("resources") or {}).get("autoScalingGroups", []) or [] if a.get("name")]
 
     counts = _asg_counts(resource, [n for g in groups for n in asg_names(g)], warnings)
+    policies = _nodegroup_policies(resource)
     can_scale = _action_for(profile, resource, ACTION_SCALE_NODEGROUP) is not None
     can_delete = _action_for(profile, resource, ACTION_DELETE_NODEGROUP) is not None
+    can_set_policy = _action_for(profile, resource, ACTION_SET_NODEGROUP_POLICY) is not None
     # CloudBolt's own dialog: the action's dropdown lists every node group
     # and target, so one URL serves every row.
     upgrade_url = _action_url(profile, resource, ACTION_UPGRADE_NODEGROUP)
@@ -808,10 +860,20 @@ def _nodegroups_context(resource, profile):
             "nodes": nodes,
             "issues": _issues(group.get("health")),
             "tracked": nodegroup_name in tracked,
+            "resource_url": (
+                tracked[nodegroup_name].get_absolute_url() if nodegroup_name in tracked else ""
+            ),
+            "always_on": policies.get(nodegroup_name) == POLICY_ALWAYS_ON,
             "upgrade_url": upgrade_url if group.get("amiType") != CUSTOM_AMI_TYPE else "",
             "scale_url": (
                 reverse("aws_eks_scale_nodegroup", args=[resource.id, nodegroup_name])
                 if can_scale and valid_name else ""
+            ),
+            # The policy is stored on the sub-resource, so an unsynced node
+            # group has nowhere to keep one.
+            "policy_url": (
+                reverse("aws_eks_set_nodegroup_policy", args=[resource.id, nodegroup_name])
+                if can_set_policy and valid_name and nodegroup_name in tracked else ""
             ),
             "delete_url": (
                 reverse("aws_eks_delete_nodegroup", args=[resource.id, nodegroup_name])
@@ -1545,7 +1607,13 @@ def _schedule_notice(resource):
             return ""
         if not status.get("has_schedule"):
             return ORPHANED_OFF_TEXT
+        policies = _nodegroup_policies(resource)
+        stay_on = sorted(n for n, p in policies.items() if p == POLICY_ALWAYS_ON)
+        if stay_on and _every_nodegroup_always_on(resource, policies):
+            return ""
         text = "Node groups are scaled to zero by the power schedule"
+        if stay_on:
+            text += " (except {})".format(", ".join(stay_on))
         if status.get("next_action") == "on":
             when = _schedule_time(status.get("next_time_utc"), status.get("timezone"))
             if when:
@@ -1602,6 +1670,118 @@ def _schedule_hours(resource):
     return {"on": _hours_text(hours_on), "off": _hours_text(MINUTES_PER_WEEK / 60.0 - hours_on)}
 
 
+def _savings_report(resource):
+    """The eks_nodegroups module's savings_report dict, or None when the
+    module (or the function, on an older copy) is not on this CloudBolt or
+    the ledger could not be read."""
+    try:
+        from shared_modules.eks_nodegroups import savings_report
+    except ImportError:
+        return None
+    except Exception:
+        logger.warning("The eks_nodegroups shared module could not be imported", exc_info=True)
+        return None
+    try:
+        report = savings_report(resource)
+    except Exception:
+        logger.exception("Power schedule savings failed for resource %s", resource.id)
+        return None
+    return report if report and report.get("available") else None
+
+
+def _money(value):
+    return "${:,.2f}".format(value or 0)
+
+
+def _count(value, one, many):
+    return "{:,} {}".format(value, one if value == 1 else many)
+
+
+SAVINGS_GROUPS_FROM = {
+    "held": "the node groups the schedule holds at zero",
+    "last_off": "the node group sizes at the last scheduled off",
+    "live": "the node groups running now",
+}
+
+
+def _savings_context(resource, has_schedule, hours):
+    """What the Savings card shows, or None when there is nothing to show:
+    no ledger support on this CloudBolt, or no schedule and no history.
+    Amounts are US dollars, the currency of AWS's price list."""
+    report = _savings_report(resource)
+    if report is None:
+        return None
+    has_history = bool(report["series"]) or report["amount"] > 0
+    if not has_schedule and not has_history:
+        return None
+
+    groups = report["groups"]
+    sources = {g["source"] for g in groups if g.get("source")}
+    basis = []
+    if "override" in sources:
+        basis.append("the node rates set on this cluster")
+    if "list" in sources or not sources:
+        basis.append("the AWS on-demand list price")
+    if "spot" in sources:
+        basis.append("the Spot price when the nodes were turned off")
+    prices = sorted({
+        "{} {}/h".format(g["type"] or "any instance type", "${:,.4f}".format(g["rate"]).rstrip("0").rstrip("."))
+        for g in groups if g.get("rate") is not None
+    })
+
+    since = ""
+    try:
+        first = datetime.strptime(report["first_day"], "%Y-%m-%d")
+        since = "{} {}, {}".format(first.strftime("%b"), first.day, first.year)
+    except (TypeError, ValueError):
+        pass
+    node_hours = int(round(report["node_hours"]))
+    saved_hint = ""
+    if node_hours and since:
+        saved_hint = "{} off since {}".format(_count(node_hours, "node-hour", "node-hours"), since)
+
+    nodes = sum(g["nodes"] for g in groups if g.get("rate") is not None)
+    projected_hint = ""
+    projected_from = ""
+    if report["projected"] and nodes and hours and hours.get("off") not in (None, "—"):
+        projected_hint = "{} off {} hours a week".format(_count(nodes, "node", "nodes"), hours["off"])
+        projected_from = SAVINGS_GROUPS_FROM.get(report["groups_from"], "")
+    elif has_schedule and not groups and report.get("always_on"):
+        projected_hint = "Every node group is set to Always on"
+
+    notes = []
+    unpriced_hours = int(round(report["unpriced_node_hours"]))
+    if unpriced_hours:
+        notes.append("{} had no price and are not in the amounts.".format(
+            _count(unpriced_hours, "node-hour", "node-hours")))
+    if report["unpriced_nodes"]:
+        notes.append("{} no price, so the projection leaves {} out.".format(
+            _count(report["unpriced_nodes"], "node has", "nodes have"),
+            "it" if report["unpriced_nodes"] == 1 else "them"))
+    if notes:
+        notes.append("Set the Power Schedule Node Rates parameter on this cluster to price them.")
+
+    chart = None
+    if report["series"] or report["projected"]:
+        chart = {
+            "currency": report["currency"],
+            "measured": [list(point) for point in report["series"]],
+            "projected": [list(point) for point in report["projected"]],
+        }
+    return {
+        "amount": _money(report["amount"]),
+        "month_amount": _money(report["month_amount"]),
+        "projection": _money(report["monthly_projection"]) if report["projected"] else "",
+        "saved_hint": saved_hint,
+        "projected_hint": projected_hint,
+        "projected_from": projected_from,
+        "basis": " and ".join(basis),
+        "prices": ", ".join(prices),
+        "notes": " ".join(notes),
+        "chart": chart,
+    }
+
+
 def _power_schedule_context(resource, profile):
     if not _has_permission(profile, PERM_VIEW_POWER_SCHEDULE, resource):
         raise EKSError("You do not have permission to view this resource's power schedule.")
@@ -1635,6 +1815,12 @@ def _power_schedule_context(resource, profile):
         except NoReverseMatch:
             edit_url = ""
 
+    # Node groups the schedule never scales down; when every tracked node group
+    # is one, the schedule changes nothing.
+    policies = _nodegroup_policies(resource)
+    stay_on = sorted(n for n, p in policies.items() if p == POLICY_ALWAYS_ON)
+    all_always_on = bool(has_schedule and _every_nodegroup_always_on(resource, policies))
+
     status = None
     # True only when the lookup worked and found the job missing or disabled;
     # None means the module could not tell.
@@ -1652,11 +1838,13 @@ def _power_schedule_context(resource, profile):
             elif when and raw.get("next_action") == "on":
                 upcoming = "Starts {}".format(when)
             saved = raw.get("saved_sizes") or {}
+            scaled = state == "off" and not all_always_on
             status = {
-                "scaled": state == "off",
+                "scaled": scaled,
                 "text": (
-                    "Node groups are scaled to zero by the schedule" if state == "off"
-                    else "Node groups are running" if state == "on"
+                    "Node groups are scaled to zero by the schedule"
+                    + (", except those that stay on" if stay_on else "") if scaled
+                    else "Node groups are running" if state in ("on", "off")
                     else "Node groups run at their normal size; the schedule has not changed them yet"
                 ),
                 "next": upcoming,
@@ -1668,7 +1856,15 @@ def _power_schedule_context(resource, profile):
             }
         hours = _schedule_hours(resource)
 
+    savings = None
+    try:
+        savings = _savings_context(resource, has_schedule, hours)
+    except Exception:
+        # The schedule and its status are the tab's job; savings are extra.
+        logger.exception("Power schedule savings card failed for resource %s", resource.id)
+
     return {
+        "savings": savings,
         "has_schedule": has_schedule,
         "timezone": tz_name,
         "envelope": envelope,
@@ -1676,6 +1872,9 @@ def _power_schedule_context(resource, profile):
         "status": status,
         "hours": hours,
         "engine_missing": engine_missing,
+        "stay_on": stay_on,
+        "all_always_on": all_always_on,
+        "policy_url": _action_url(profile, resource, ACTION_SET_NODEGROUP_POLICY) if policies else "",
         "orphaned_off": orphaned_off,
         "orphaned_text": ORPHANED_OFF_TEXT,
         "job_name": POWER_SCHEDULE_JOB,
@@ -1811,6 +2010,65 @@ def scale_nodegroup(request, resource_id, nodegroup_name):
         "action_url": reverse("aws_eks_scale_nodegroup", args=[resource.id, nodegroup_name]),
         "use_ajax": True,
         "submit": "Scale",
+    }
+
+
+@dialog_view
+def set_nodegroup_policy(request, resource_id, nodegroup_name):
+    """Choose whether the cluster's power schedule scales a node group down,
+    through the Set AWS EKS Nodegroup Power Schedule Policy action."""
+    title = "Power schedule for node group {}".format(nodegroup_name)
+    resource, profile, action, refusal = _dialog_guard(
+        request, resource_id, nodegroup_name, title, ACTION_SET_NODEGROUP_POLICY
+    )
+    if refusal:
+        return refusal
+    tracked = Resource.objects.filter(
+        parent_resource=resource,
+        resource_type__name=NODEGROUP_RESOURCE_TYPE,
+        name=nodegroup_name,
+        lifecycle="ACTIVE",
+    ).exists()
+    if not tracked:
+        return _dialog_message(
+            title,
+            "CloudBolt has no eks_nodegroup sub-resource for this node group, which is where "
+            "the policy is kept. Use Sync from AWS (List AWS EKS Nodegroup) first, then set it.",
+        )
+
+    current = _nodegroup_policies(resource).get(nodegroup_name) or POLICY_FOLLOW
+    initial = {"power_schedule_policy": current}
+    if request.method == "POST":
+        form = NodegroupPolicyForm(request.POST, initial=initial)
+        if form.is_valid():
+            values = {
+                "nodegroup_name": nodegroup_name,
+                "power_schedule_policy": form.cleaned_data["power_schedule_policy"],
+            }
+            _run_action(
+                request, profile, resource, action, values,
+                "Setting the power schedule policy of node group {}".format(nodegroup_name),
+            )
+            return _redirect_back(request, resource)
+    else:
+        form = NodegroupPolicyForm(initial=initial)
+
+    content = format_html(
+        "<p>Node group <b>{}</b> is set to <b>{}</b>. Follow cluster schedule takes effect at "
+        "the next scheduled off; Always on restores the node group at once when the schedule "
+        "is holding it at zero. The change runs as a CloudBolt job through the <b>{}</b> "
+        "action.</p>",
+        nodegroup_name,
+        "Always on" if current == POLICY_ALWAYS_ON else "Follow cluster schedule",
+        action.label,
+    )
+    return {
+        "title": title,
+        "content": content,
+        "form": form,
+        "action_url": reverse("aws_eks_set_nodegroup_policy", args=[resource.id, nodegroup_name]),
+        "use_ajax": True,
+        "submit": "Save",
     }
 
 

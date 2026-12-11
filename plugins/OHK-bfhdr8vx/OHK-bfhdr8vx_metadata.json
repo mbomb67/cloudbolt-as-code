@@ -44,7 +44,7 @@
             "id": "CF-fxa7e5bp",
             "label": "Desired Nodes",
             "maximum": "100.00",
-            "minimum": "2.00",
+            "minimum": "0.00",
             "name": "desired_nodes",
             "placeholder": null,
             "relevant_osfamilies": [],
@@ -119,7 +119,7 @@
             "id": "CF-2sqnq4cu",
             "label": "Max Nodes",
             "maximum": "100.00",
-            "minimum": "2.00",
+            "minimum": "1.00",
             "name": "max_nodes",
             "placeholder": null,
             "relevant_osfamilies": [],
@@ -140,7 +140,7 @@
             "id": "CF-00hqyq7w",
             "label": "Min Nodes",
             "maximum": "100.00",
-            "minimum": "2.00",
+            "minimum": "0.00",
             "name": "min_nodes",
             "placeholder": null,
             "relevant_osfamilies": [],
@@ -168,6 +168,25 @@
             "show_on_servers": false,
             "type": "STR",
             "value_pattern_string": null
+        },
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "description": "Whether the cluster's power schedule scales this node group to zero in off hours (Follow cluster schedule, the default) or leaves it running (Always on).",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "global_options": [],
+            "hide_if_default_value": false,
+            "id": "CF-jzcj4a2j",
+            "label": "Power Schedule Policy",
+            "name": "power_schedule_policy",
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": false,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "STR",
+            "value_pattern_string": null
         }
     ],
     "action_inputs_sequence": [
@@ -177,14 +196,16 @@
         "disk_size",
         "min_nodes",
         "max_nodes",
-        "desired_nodes"
+        "desired_nodes",
+        "power_schedule_policy"
     ],
     "dependencies": {
         "sharedModules": [
-            "shared_modules/SHM-uj1izdsm"
+            "shared_modules/SHM-uj1izdsm",
+            "shared_modules/SHM-uvuwh2u4"
         ]
     },
-    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, and scaling bounds, and records it as a sub-resource.",
+    "description": "Creates a managed node group on the EKS cluster with the chosen AMI type, instance type, disk size, scaling bounds, and power schedule policy, and records it as a sub-resource.",
     "id": "OHK-bfhdr8vx",
     "max_retries": 0,
     "name": "Add AWS EKS Nodegroup",

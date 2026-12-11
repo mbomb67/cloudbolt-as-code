@@ -37,6 +37,7 @@
             {% if not r.tracked %}<span class="aks-tag aks-tag-warn" title="{% trans 'No AKS Node Pool sub-resource yet; use Sync from Azure' %}">{% trans "not synced" %}</span>{% endif %}
             <div class="aks-hint">
               {% if r.mode == "System" %}<span class="aks-tag aks-tag-info">{% trans "System" %}</span>{% elif r.mode %}<span class="aks-tag">{{ r.mode }}</span>{% endif %}
+              {% if r.always_on %}<span class="aks-tag" title="{% trans 'The power schedule leaves this pool running' %}">{% trans "Always on" %}</span>{% endif %}
               {{ r.os_type }}{% if r.os_sku %} &middot; {{ r.os_sku }}{% endif %}
             </div>
           </td>
@@ -44,6 +45,7 @@
             <div class="aks-stack">
               {% include "azure_aks_cluster/templates/_pill.html" with p=r.state %}
               {% include "azure_aks_cluster/templates/_pill.html" with p=r.power %}
+              {% if r.stopped_by_schedule %}<span class="aks-tag aks-tag-info" title="{% trans 'Stopped by the cluster power schedule; it starts again at the next scheduled on' %}">{% trans "stopped by schedule" %}</span>{% endif %}
             </div>
           </td>
           <td class="aks-nowrap">
@@ -83,6 +85,9 @@
               {% endif %}
               {% if r.scale_url %}
               <a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ r.scale_url }}"><i class="bi bi-arrows-expand" aria-hidden="true"></i> {% trans "Scale" %}</a>
+              {% endif %}
+              {% if r.policy_url %}
+              <a class="btn btn-sm btn-outline-secondary open-dialog" href="{{ r.policy_url }}" title="{% trans 'Follow the cluster power schedule or stay on' %}"><i class="bi bi-clock" aria-hidden="true"></i> {% trans "Schedule" %}</a>
               {% endif %}
               {% if r.delete_url %}
               <a class="btn btn-sm btn-outline-danger open-dialog" href="{{ r.delete_url }}"><i class="bi bi-trash" aria-hidden="true"></i> {% trans "Delete" %}</a>
