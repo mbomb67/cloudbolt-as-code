@@ -1,13 +1,19 @@
 """
 Open a ServiceNow Request (REQ) with one Requested Item (RITM) for a CloudBolt order.
 
+CloudBolt runs both hook points inside the request that submits or approves
+the order, and the order page waits for them. So the actions make no
+ServiceNow call there: they hold the order (or leave it Pending) and queue an
+Orchestration Action job, "ServiceNow request for order N", that runs this
+plugin again and does the ServiceNow work. The job is linked from the order's
+History. If no job can be queued, the calls are made inline as before.
+
 Bound twice:
   * "Order Submitted for Approval": the order is PENDING and ServiceNow becomes
-    the approval system of record. Right after the request is created the
-    action reads the decision once, without waiting (the user's submit is held
-    while it runs), so a request ServiceNow approves outright proceeds
-    immediately; anything still pending is picked up by the ServiceNow Request
-    Approval Sync recurring job.
+    the approval system of record. The job opens the request and reads the
+    decision right away and again five seconds later: a request ServiceNow
+    approves within that time is approved, a rejected one denied; anything still pending is picked up by the
+    ServiceNow Request Approval Sync recurring job.
   * "Post-Order Approval": CloudBolt has just approved the order, by a group or
     environment auto-approval, by the owner being an approver (super admins
     always are), by a CloudBolt approver, or by the sync job mirroring
@@ -16,11 +22,14 @@ Bound twice:
       - wait = true: ServiceNow is the authority. If the order is subject to
         ServiceNow (its RITM exists, or this action is enabled at "Order
         Submitted for Approval" and in scope for the order's group and
-        blueprint) a missing RITM is opened as pending and the decision is
-        read. Approved: the jobs start. Rejected: the order is denied.
-        Anything else: the order is set back to Pending for the sync job.
-      - wait = false: a missing RITM is opened flagged approved so ServiceNow
-        records what is being built, and the jobs start.
+        blueprint) the action sets the order back to Pending, so no order job
+        starts, and the job opens a missing RITM as pending and reads the
+        decision. Approved: the job approves the order again and its jobs
+        start. Rejected: the order is denied. Anything else: it stays Pending
+        for the sync job. An approval the job or the sync job makes after
+        ServiceNow approved passes straight through.
+      - wait = false: the order proceeds; the job opens a missing RITM flagged
+        approved so ServiceNow records what is being built.
     Orders outside the submit action's scope are ignored entirely.
 
 Catalog path: when the generic catalog item sys_id is configured the item is
@@ -65,6 +74,11 @@ SETTINGS = snr.OpenSettings(
 
 
 def run(order=None, job=None, logger=logger, **kwargs):
+    deferred = kwargs.get(snr.DEFERRED_KWARG)
+    if deferred:
+        # This is the job the action queued: make the ServiceNow calls now.
+        return snr.run_deferred(deferred, job)
+
     if order is None:
         return "SUCCESS", "No order in context; nothing to do.", ""
 
@@ -72,6 +86,13 @@ def run(order=None, job=None, logger=logger, **kwargs):
     on_approval = order.status == "ACTIVE"
     if order.status not in ("PENDING", "ACTIVE"):
         return "SUCCESS", f"Order {order.id} is {order.status}; nothing to do.", ""
+
+    start = snr.start_on_approval if on_approval else snr.start_on_submit
+    started = start(order, CONNECTION_NAME, SETTINGS)
+    if started:
+        return started
+
+    # No job could be queued: call ServiceNow here, holding the request.
     try:
         with snr.ServiceNowRequestClient(CONNECTION_NAME) as snow:
             if on_approval:

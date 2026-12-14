@@ -17,5 +17,5 @@ Read [../../docs/servicenow-request-setup.md](../../docs/servicenow-request-setu
 - Requested for is the order recipient or owner, matched to `sys_user` by email then username. `servicenow_requested_for_miss` decides whether an unmatched owner fails the order or opens the request for the integration user.
 - The RITM's `correlation_id` is the CloudBolt order global id; `short_description` and `description` are rewritten after ordering so approvers see the blueprint and target.
 - The order item gets two URL parameters, ServiceNow Request and ServiceNow RITM, that open the records; nothing else about the request is stored in CloudBolt.
-- Right after the request is created the action reads the decision once, without waiting, and approves or denies the order if ServiceNow already decided; otherwise the Approval Sync job (every five minutes) picks it up.
-- A failure here is shown to the user at submission and leaves the order pending.
+- The action makes no ServiceNow call during the submit, so the order page appears at once: it queues a job, "ServiceNow request for order N", linked from the order's History. The job opens the request, reads the decision right away and again five seconds later, and approves or denies the order as soon as ServiceNow decides; otherwise the Approval Sync job (every five minutes) picks it up.
+- A failure in the job leaves the order Pending with a History line; approving the order in CloudBolt retries through Open on Approval.

@@ -47,9 +47,12 @@ via get_ssl_verification(); never hard-code verify=True/False.
 """
 import json
 import re
+import time
+from contextlib import contextmanager
 from decimal import Decimal
 
 import requests
+from django.core.cache import cache
 from django.utils.html import strip_tags
 
 from common.methods import get_proxies, set_progress
@@ -1171,7 +1174,9 @@ def read_decision(snow, record, source=DECISION_AUTO, field="approval"):
     """
     Return (source, value) for the ServiceNow decision on an order's record
     (as returned by load_request). Sources follow ServiceNow's conventions:
-      * "auto": the RITM's approval rows when any exist (a flow's Ask for
+      * "auto": for catalog-path orders, the RITM's approval field once it
+        is approved or rejected; otherwise the RITM's approval rows when any
+        exist (a flow's Ask for
         Approval or pinned approvers create them); otherwise catalog-path
         orders read the RITM's approval field and Table API orders the REQ's,
         the only thing the out-of-the-box request workflow moves;
@@ -1181,6 +1186,11 @@ def read_decision(snow, record, source=DECISION_AUTO, field="approval"):
     """
     source = (source or DECISION_AUTO).lower()
     if source == DECISION_AUTO:
+        # A final value on the RITM's own approval field wins: Ask for
+        # Approval writes it, and an admin who sets it by hand on the form
+        # leaves the approval rows "No Longer Required", never "approved".
+        if record["path"] == "catalog" and record["approval"] in APPROVED_VALUES | DENIED_VALUES:
+            return TABLE_RITM, record["approval"]
         rows = snow.ritm_approvals(record["ritm_sys_id"])
         if rows:
             return DECISION_APPROVALS, approval_rows_value(rows)
@@ -1203,10 +1213,13 @@ def decision_label(record, source, field="approval"):
     return number, what
 
 
-def record_event(order, message):
-    """Add a line to the order's history so users can see the ServiceNow numbers."""
+def record_event(order, message, job=None):
+    """
+    Add a line to the order's history so users can see the ServiceNow numbers.
+    With a job, the line links to it on the order page.
+    """
     try:
-        order.add_event("MODIFICATION", message)
+        order.add_event("MODIFICATION", message, job=job)
     except Exception as err:
         logger.debug(f"Could not add order history event: {err}")
 
@@ -1238,6 +1251,21 @@ class OpenSettings:
         self.base_url = (base_url or "").strip()
         self.wait_for_approval = wait_for_approval
         self.unavailable_policy = (unavailable_policy or "hold").strip().lower()
+
+    def as_dict(self):
+        """JSON-safe copy, carried to the job that makes the ServiceNow calls."""
+        return {
+            "catalog_item_sys_id": self.catalog_item_sys_id,
+            "requested_for_miss": self.requested_for_miss,
+            "table_path_approvers": self.table_path_approvers,
+            "base_url": self.base_url,
+            "wait_for_approval": bool(self.wait_for_approval),
+            "unavailable_policy": self.unavailable_policy,
+        }
+
+    @classmethod
+    def from_dict(cls, values):
+        return cls(**(values or {}))
 
 
 def submit_action_in_scope(order):
@@ -1320,14 +1348,14 @@ def open_request(snow, order, approval, settings, job=None):
     return ids, path, msg
 
 
-def decide(snow, order):
+def decide(snow, order, record=None):
     """
-    Read ServiceNow's decision once, without waiting: the Open actions run
-    while the order is being submitted or approved, so any delay here holds
-    the user's request. A decision ServiceNow has not made yet is left to the
-    Approval Sync job. Returns ("approved" | "denied" | "pending", note).
+    Read ServiceNow's decision once, without waiting. A decision ServiceNow
+    has not made yet is left to the Approval Sync job. Pass the record from
+    load_request when it is already at hand, to save a lookup.
+    Returns ("approved" | "denied" | "pending", note).
     """
-    record = load_request(snow, order)
+    record = record or load_request(snow, order)
     if not record:
         return "pending", " Decision not checked: the request could not be read back."
     source, value = read_decision(snow, record)
@@ -1386,7 +1414,7 @@ def run_on_approval(snow, order, settings, job=None):
     msg = ""
     if not record:
         _, _, msg = open_request(snow, order, "pending", settings, job)
-    outcome, note = decide(snow, order)
+    outcome, note = decide(snow, order, record)
     if outcome == "approved":
         return "SUCCESS", f"{msg} ServiceNow approved; proceeding.{note}".strip(), ""
     if outcome == "denied":
@@ -1410,6 +1438,299 @@ def handle_open_failure(order, err, on_approval, settings, job=None):
         )
         return "SUCCESS", held, ""
     return "FAILURE", "", f"ServiceNow request not created for order {order.id}: {err}"
+
+
+# ---------------------------------------------------------------------------
+# Making the ServiceNow calls in a job instead of the user's request
+# ---------------------------------------------------------------------------
+# CloudBolt runs Order Submitted for Approval and Post-Order Approval actions
+# inside the request that submits or approves the order, one after another,
+# and the order page waits for them. So the Open actions only hold the order
+# (one database write) and start an Orchestration Action job that runs the
+# same plugin with DEFERRED_KWARG; the job opens the request, reads the
+# decision and approves, denies or keeps holding the order. Nothing about the
+# order moves while it is Pending: CloudBolt creates an order's jobs only in
+# Order.approve(), which stops when a Post-Order Approval action has set the
+# order back to Pending. The job is linked from the order's History.
+
+DEFERRED_KWARG = "servicenow_deferred"
+MODE_SUBMIT = "submit"  # Order Submitted for Approval: open pending, then decide
+MODE_APPROVAL = "approval"  # Post-Order Approval with wait: open if missing, then decide
+MODE_RECORD = "record"  # Post-Order Approval without wait: open flagged approved
+# Order.approve() re-reads the order right after its Post-Order Approval
+# actions return and stops if one set it back to Pending. The job waits until
+# at least this long after it was queued before it approves the order itself,
+# so that check in the original request has run first.
+SETTLE_SECONDS = 5
+# A flow's approval (or an auto-approval rule) often lands a few seconds after
+# the request is opened. When the first read is still pending, the job reads
+# again after each of these delays before leaving the order to the sync job,
+# so a quick ServiceNow decision reaches the order in seconds, not at the next poll.
+RECHECK_DELAYS_S = (5,)
+APPROVED_FLAG_TTL_S = 600
+# Fallback for the cache flag when memcached is unreachable; approve() runs the
+# Post-Order Approval actions in the same process that sets it.
+_APPROVED_IN_PROCESS = set()
+
+
+def _approved_key(order):
+    return f"servicenow_requests:approved:{order.id}"
+
+
+@contextmanager
+def servicenow_approved(order):
+    """
+    Approve the order inside this block when ServiceNow has already approved
+    it: Order.approve() runs Post-Order Approval again, and the Open action
+    then lets the order through instead of holding it and checking again.
+    """
+    _APPROVED_IN_PROCESS.add(order.id)
+    try:
+        cache.set(_approved_key(order), True, APPROVED_FLAG_TTL_S)
+    except Exception as err:
+        logger.debug(f"Approval flag not cached for order {order.id}: {err}")
+    try:
+        yield
+    finally:
+        _APPROVED_IN_PROCESS.discard(order.id)
+        try:
+            cache.delete(_approved_key(order))
+        except Exception:
+            pass
+
+
+def approved_in_servicenow(order):
+    """True inside a servicenow_approved(order) block."""
+    if order.id in _APPROVED_IN_PROCESS:
+        return True
+    try:
+        return bool(cache.get(_approved_key(order)))
+    except Exception:
+        return False
+
+
+def local_request_number(order):
+    """
+    The RITM number linked on the order's anchor objects, read from CloudBolt
+    alone (no ServiceNow call). None when the order has no ServiceNow request.
+    """
+    for obj in anchor_objects(order):
+        try:
+            number = _number_from_link(obj.get_value_for_custom_field(CF_RITM_LINK))
+        except Exception:
+            continue
+        if number:
+            return number
+    return None
+
+
+def open_plugin():
+    """The Open plugin, which the job runs again with DEFERRED_KWARG."""
+    from cbhooks.models import CloudBoltHook
+
+    return CloudBoltHook.objects.filter(name=OPEN_ON_SUBMIT_HOOK_NAME).first()
+
+
+def start_job(order, mode, connection_name, settings, owner=None):
+    """
+    Queue the job that makes this order's ServiceNow calls. Returns the Job,
+    or None when it could not be queued (the caller then makes the calls).
+    """
+    plugin = open_plugin()
+    if plugin is None:
+        logger.warning(f"Plugin '{OPEN_ON_SUBMIT_HOOK_NAME}' not found; calling ServiceNow inline.")
+        return None
+    payload = {
+        "order_id": order.id,
+        "mode": mode,
+        "connection_name": connection_name,
+        "settings": settings.as_dict(),
+        "queued_at": time.time(),
+    }
+    try:
+        jobs = plugin.run_as_job(
+            owner=owner or order.owner,
+            job_display_label=f"ServiceNow request for order {order.id}",
+            **{DEFERRED_KWARG: payload},
+        )
+    except Exception as err:
+        logger.warning(f"Could not queue the ServiceNow job for order {order.id}: {err}")
+        return None
+    return jobs[0] if jobs else None
+
+
+def start_on_submit(order, connection_name, settings):
+    """
+    Order Submitted for Approval: the order is Pending and stays so; a job
+    opens the request and acts on the decision. Returns the action's result,
+    or None when no job could be queued.
+    """
+    if local_request_number(order):
+        return "SUCCESS", f"Order {order.id} already has a ServiceNow request; nothing to do.", ""
+    job = start_job(order, MODE_SUBMIT, connection_name, settings)
+    if job is None:
+        return None
+    msg = (
+        f"Opening the ServiceNow request for order {order.id} in job {job.id}. "
+        f"The order stays Pending until ServiceNow approves it."
+    )
+    record_event(order, msg, job)
+    return "SUCCESS", msg, ""
+
+
+def start_on_approval(order, connection_name, settings):
+    """
+    Post-Order Approval: CloudBolt has just approved the order. Returns the
+    action's result, or None when no job could be queued.
+    """
+    if approved_in_servicenow(order):
+        return "SUCCESS", f"Order {order.id} is approved in ServiceNow; proceeding.", ""
+    number = local_request_number(order)
+    if not number and not submit_action_in_scope(order):
+        return "SUCCESS", f"Order {order.id} is not subject to ServiceNow approval; nothing to do.", ""
+
+    if not settings.wait_for_approval:
+        if number:
+            return "SUCCESS", f"Order {order.id} already has ServiceNow {number}.", ""
+        job = start_job(order, MODE_RECORD, connection_name, settings, order.approved_by)
+        if job is None:
+            return None
+        msg = f"Recording order {order.id} in ServiceNow in job {job.id}; the order proceeds."
+        record_event(order, msg, job)
+        return "SUCCESS", msg, ""
+
+    # Hold first, so no order job can start whatever the job's timing.
+    approver = order.approved_by
+    order.status = "PENDING"
+    order.save()
+    job = start_job(order, MODE_APPROVAL, connection_name, settings, approver)
+    if job is None:
+        order.status = "ACTIVE"
+        order.save()
+        return None
+    what = f"checks ServiceNow {number}" if number else "opens its ServiceNow request"
+    msg = (
+        f"Order {order.id} held while job {job.id} {what}. It proceeds when "
+        f"ServiceNow approves it."
+    )
+    record_event(order, msg, job)
+    return "SUCCESS", msg, ""
+
+
+def run_deferred(payload, job=None):
+    """
+    The job queued by start_job: make the ServiceNow calls for one order and
+    approve, deny or keep holding it. Returns the action's result tuple.
+    """
+    from orders.models import Order
+
+    payload = payload or {}
+    order = Order.objects.filter(id=payload.get("order_id")).first()
+    if order is None:
+        return "FAILURE", "", f"Order {payload.get('order_id')} no longer exists."
+    mode = payload.get("mode")
+    settings = OpenSettings.from_dict(payload.get("settings"))
+    connection_name = payload.get("connection_name") or DEFAULT_CONNECTION_NAME
+
+    if mode != MODE_RECORD and order.status != "PENDING":
+        msg = f"Order {order.id} is {order.status}, no longer waiting on ServiceNow; nothing to do."
+        progress(msg, job)
+        return "SUCCESS", msg, ""
+
+    try:
+        with ServiceNowRequestClient(connection_name) as snow:
+            if mode == MODE_RECORD:
+                if load_request(snow, order):
+                    return "SUCCESS", f"Order {order.id} already has a ServiceNow request.", ""
+                _, _, msg = open_request(snow, order, "approved", settings, job)
+                return "SUCCESS", msg, ""
+            msg, record = "", None
+            if mode == MODE_APPROVAL:
+                record = load_request(snow, order)
+            if not record:
+                _, _, msg = open_request(snow, order, "pending", settings, job)
+            outcome, note = decide(snow, order, record)
+            for delay in RECHECK_DELAYS_S:
+                if outcome != "pending":
+                    break
+                progress(f"No ServiceNow decision yet; reading again in {delay} s.", job)
+                time.sleep(delay)
+                outcome, note = decide(snow, order)
+    except ServiceNowError as err:
+        return _deferred_failure(order, mode, err, settings, payload, job)
+    return _apply_decision(order, outcome, note, msg, payload, job)
+
+
+def _wait_to_settle(payload):
+    waited = time.time() - float(payload.get("queued_at") or 0)
+    if waited < SETTLE_SECONDS:
+        time.sleep(SETTLE_SECONDS - waited)
+
+
+def _approve_checked(order, payload, job, why):
+    """
+    Approve an order ServiceNow has approved (or the policy lets through).
+    No CloudBolt user is named: Order.approve() does nothing when the user who
+    approved before approves again, and ServiceNow made this decision.
+    """
+    _wait_to_settle(payload)
+    order.refresh_from_db()
+    if order.status != "PENDING":
+        return f" Order {order.id} is already {order.status}; left as is."
+    try:
+        with servicenow_approved(order):
+            order.approve()
+    except Exception as err:
+        msg = f"ServiceNow approved order {order.id} but CloudBolt could not approve it: {err}"
+        record_event(order, msg, job)
+        raise ServiceNowError(msg) from err
+    msg = f"Order {order.id} approved: {why}"
+    record_event(order, msg, job)
+    progress(msg, job)
+    return f" {msg}"
+
+
+def _apply_decision(order, outcome, note, msg, payload, job):
+    try:
+        if outcome == "approved":
+            msg += _approve_checked(order, payload, job, f"ServiceNow approved it.{note}")
+        elif outcome == "denied":
+            order.refresh_from_db()
+            if order.status == "PENDING":
+                order.deny(reason=f"Rejected in ServiceNow:{note}")
+                denied = f"Order {order.id} denied:{note}"
+                record_event(order, denied, job)
+                msg += f" {denied}"
+        else:
+            waiting = f"Order {order.id} stays Pending until ServiceNow decides.{note}"
+            record_event(order, waiting, job)
+            msg += f" {waiting}"
+    except ServiceNowError as err:
+        return "FAILURE", msg.strip(), str(err)
+    progress(msg.strip(), job)
+    return "SUCCESS", msg.strip(), ""
+
+
+def _deferred_failure(order, mode, err, settings, payload, job):
+    problem = f"ServiceNow could not be reached or refused the request for order {order.id}: {err}"
+    if mode == MODE_APPROVAL and settings.wait_for_approval and settings.unavailable_policy == "proceed":
+        try:
+            msg = _approve_checked(
+                order, payload, job,
+                "ServiceNow was unavailable and servicenow_unavailable_policy is proceed.",
+            )
+        except ServiceNowError as approve_err:
+            return "FAILURE", "", str(approve_err)
+        return "SUCCESS", f"{problem}.{msg}", ""
+    if mode == MODE_RECORD:
+        record_event(order, f"{problem}. The order proceeds without a ServiceNow record.", job)
+    else:
+        record_event(
+            order,
+            f"{problem}. The order stays Pending; approve it in CloudBolt to try again.",
+            job,
+        )
+    return "FAILURE", "", problem
 
 
 # ---------------------------------------------------------------------------

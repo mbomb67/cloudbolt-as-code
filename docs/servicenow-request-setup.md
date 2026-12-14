@@ -6,8 +6,8 @@ CloudBolt stays the service catalog. Every order still produces a ServiceNow Req
 
 | CloudBolt event | Content | ServiceNow effect |
 |---|---|---|
-| Order submitted (pending) | HPA-i1x67v4h "Open on Submit" | REQ + RITM opened, `cloudbolt_approval=pending`; the item's flow requests approval. The decision is read once right away, without waiting, so a request ServiceNow approved while it was being opened proceeds without waiting for the poll |
-| Order approved in CloudBolt (auto-approval, super admin, approver click, or the sync job) | HPA-smbwmzj0 "Open on Approval" | With the wait pin on: RITM opened as pending if missing, decision read, order proceeds, is denied, or goes back to Pending. With it off: record-only RITM opened with `cloudbolt_approval=approved` |
+| Order submitted (pending) | HPA-i1x67v4h "Open on Submit" | A job opens the REQ + RITM, `cloudbolt_approval=pending`; the item's flow requests approval. The job reads the decision right away and again five seconds later, so a request ServiceNow approves within seconds (an auto-approval rule, a fast flow) proceeds without waiting for the poll |
+| Order approved in CloudBolt (auto-approval, super admin, approver click, or the sync job) | HPA-smbwmzj0 "Open on Approval" | With the wait pin on: order set back to Pending, then a job opens the RITM as pending if missing, reads the decision, and approves the order again, denies it, or leaves it Pending. With it off: the order proceeds and a job opens a record-only RITM with `cloudbolt_approval=approved` |
 | Every five minutes | RJB-do33f7f3 "Approval Sync" | Approval read on the RITM for catalog-path orders and on the REQ for Table API orders; CloudBolt order approved or denied to match; RITMs of orders cancelled in CloudBolt closed |
 | Order denied in CloudBolt | HPA-i8r5x2kc "Close on Denial" | RITM closed incomplete with the reason |
 | All jobs finished | HPA-fxo5hujp "Close on Completion" | RITM closed complete (or incomplete on failure), server CIs added as Affected CIs, first CI set as `cmdb_ci` and `configuration_item`, work note with links |
@@ -16,18 +16,24 @@ Mapping: CloudBolt order = REQ, order item = RITM, each server or resource = a r
 
 The blueprint order item (builds) or the targeted server or resource (day-2, modify, decommission) gets two URL parameters, **ServiceNow Request** and **ServiceNow RITM**, whose text is the record number and whose link opens the record (the record's form URL by number, `/sc_req_item.do?sysparm_query=number=RITM0010465`). They are copied onto the created servers and resources at completion. Nothing else is stored in CloudBolt: each action looks the RITM up by number and accepts it only when its `correlation_id` equals the order's global id. Each step also adds a line to the order's history.
 
+## The order page does not wait for ServiceNow
+
+CloudBolt runs "Order Submitted for Approval" and "Post-Order Approval" actions inside the request that submits or approves the order, and the order page appears only when they return. Opening a request takes several ServiceNow calls in a row (user lookup, `order_now`, decorating the REQ and RITM, reading the decision back), so making them there added 5 to 10 seconds to every submit. The Open actions now make no ServiceNow call there. They leave the order Pending, or set an approved order back to Pending, and queue an Orchestration Action job named "ServiceNow request for order N" that runs the same plugin and does the ServiceNow work. The order's History links to the job.
+
+Nothing about the order moves meanwhile: CloudBolt creates an order's jobs only in `Order.approve()`, which stops when a Post-Order Approval action set the order back to Pending. When ServiceNow has approved, the job (or the sync job) approves the order again inside a marker that tells Open on Approval to let it through, and the order's jobs start. The job approves without naming a CloudBolt user, because `approve()` ignores a second approval by the same user. It waits until five seconds after it was queued before approving, so the original request has finished its own check first. If no job can be queued (the plugin is missing or renamed), the action falls back to calling ServiceNow inline.
+
 Where approvals live follows ServiceNow's conventions. A catalog item's flow asks for approval on the RITM, one approval per item; the REQ is the cart and reflects the sum of its items. The out-of-the-box Service Catalog Request workflow adds a cart-level approval on the REQ only when the price crosses its threshold. The sync job therefore reads the RITM for catalog-path orders and the REQ for Table API orders, where no item flow runs; pin `servicenow_approval_table` to force one table.
 
 ## ServiceNow as the approval authority
 
 Super admins, users who are approvers in their own group, and groups or environments with auto-approval never reach "Order Submitted for Approval"; CloudBolt approves their orders on the spot and only then runs "Post-Order Approval". The Open on Approval action therefore carries the policy pin `servicenow_wait_for_approval`:
 
-- `true` (default): any order subject to ServiceNow waits for ServiceNow, whoever ordered it or clicked Approve in CloudBolt. The action opens the RITM if the submit hook never ran, reads the decision, and lets the order proceed only when ServiceNow approved; a rejection denies the order; anything else sets the order back to Pending until the sync job mirrors the approval. CloudBolt's own approval becomes a first gate.
-- `false`: CloudBolt's approval stands; a missing RITM is opened flagged approved so ServiceNow records what is being built.
+- `true` (default): any order subject to ServiceNow waits for ServiceNow, whoever ordered it or clicked Approve in CloudBolt. The action sets the order back to Pending; its job opens the RITM if the submit hook never ran, reads the decision, and approves the order again only when ServiceNow approved; a rejection denies the order; anything else leaves it Pending until the sync job mirrors the approval. CloudBolt's own approval becomes a first gate.
+- `false`: CloudBolt's approval stands; a job opens a missing RITM flagged approved so ServiceNow records what is being built.
 
 "Subject to ServiceNow" means the order already has a RITM, or Open on Submit is enabled and its group and blueprint constraints match the order. Disable ServiceNow for a blueprint or group by constraining or disabling Open on Submit; Open on Approval follows automatically.
 
-`servicenow_unavailable_policy` (`hold` by default) decides what happens when ServiceNow cannot be reached while waiting: the order goes back to Pending with a history line and approving it again retries, or `proceed` lets it run.
+`servicenow_unavailable_policy` (`hold` by default) decides what happens when ServiceNow cannot be reached while waiting: the order stays Pending with a history line and approving it again retries, or `proceed` lets the job approve it.
 
 ## ServiceNow side
 
@@ -97,7 +103,7 @@ Verified on a CloudBolt 2026.3 appliance with a ServiceNow ITSM integration (202
 
 ## Troubleshooting
 
-- Order submitted but no RITM: open the order's history. A failure in Open on Submit is shown to the user at submission; the order stays pending with no approver email.
+- Order submitted but no RITM: open the order's history and the linked "ServiceNow request for order N" job. A failure there leaves the order Pending with no approver email; approving it in CloudBolt runs Open on Approval, which tries again.
 - RITM shows the integration user as Requested for: the user lacks `glide.sc.req_for.roles` permission, or the owner's email or username does not match a `sys_user`. Set `servicenow_requested_for_miss` to `fail` to refuse such orders.
 - Orders never leave Pending and the RITM's Approval reads "Not requested": the catalog item has no flow and no approvers are pinned, so nobody was asked. Attach the flow, or pin approvers, then cancel and resubmit the order; a flow does not run for a RITM that already exists.
 - Orders stay pending after approval in ServiceNow: check the sync job's log and the `servicenow_approval_table` and `servicenow_approval_field` pins. Open the REQ and the RITM and see which one carries the `approval` value your workflow or flow sets; the RITM form does not show Approval by default, so use the list view or add the field to the form.

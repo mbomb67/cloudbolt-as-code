@@ -139,7 +139,7 @@
             "shared_modules/SHM-ww6b1uwj"
         ]
     },
-    "description": "Opens a ServiceNow REQ with one RITM for the order, through the generic catalog item when configured or the Table API otherwise, links the order item to both records, and at Post-Order Approval holds the order until ServiceNow approves.",
+    "description": "Opens a ServiceNow REQ with one RITM for the order in a background job, through the generic catalog item when configured or the Table API otherwise, links the order item to both records, and at Post-Order Approval holds the order until ServiceNow approves.",
     "id": "OHK-o4qmnffy",
     "max_retries": 0,
     "name": "ServiceNow Request: Open",
