@@ -1174,7 +1174,9 @@ def read_decision(snow, record, source=DECISION_AUTO, field="approval"):
     """
     Return (source, value) for the ServiceNow decision on an order's record
     (as returned by load_request). Sources follow ServiceNow's conventions:
-      * "auto": the RITM's approval rows when any exist (a flow's Ask for
+      * "auto": for catalog-path orders, the RITM's approval field once it
+        is approved or rejected; otherwise the RITM's approval rows when any
+        exist (a flow's Ask for
         Approval or pinned approvers create them); otherwise catalog-path
         orders read the RITM's approval field and Table API orders the REQ's,
         the only thing the out-of-the-box request workflow moves;
@@ -1184,6 +1186,11 @@ def read_decision(snow, record, source=DECISION_AUTO, field="approval"):
     """
     source = (source or DECISION_AUTO).lower()
     if source == DECISION_AUTO:
+        # A final value on the RITM's own approval field wins: Ask for
+        # Approval writes it, and an admin who sets it by hand on the form
+        # leaves the approval rows "No Longer Required", never "approved".
+        if record["path"] == "catalog" and record["approval"] in APPROVED_VALUES | DENIED_VALUES:
+            return TABLE_RITM, record["approval"]
         rows = snow.ritm_approvals(record["ritm_sys_id"])
         if rows:
             return DECISION_APPROVALS, approval_rows_value(rows)
