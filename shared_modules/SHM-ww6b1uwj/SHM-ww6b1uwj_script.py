@@ -1455,6 +1455,11 @@ MODE_RECORD = "record"  # Post-Order Approval without wait: open flagged approve
 # at least this long after it was queued before it approves the order itself,
 # so that check in the original request has run first.
 SETTLE_SECONDS = 5
+# A flow's approval (or an auto-approval rule) often lands a few seconds after
+# the request is opened. When the first read is still pending, the job reads
+# again after each of these delays before leaving the order to the sync job,
+# so a quick ServiceNow decision reaches the order in seconds, not at the next poll.
+RECHECK_DELAYS_S = (5,)
 APPROVED_FLAG_TTL_S = 600
 # Fallback for the cache flag when memcached is unreachable; approve() runs the
 # Post-Order Approval actions in the same process that sets it.
@@ -1638,6 +1643,12 @@ def run_deferred(payload, job=None):
             if not record:
                 _, _, msg = open_request(snow, order, "pending", settings, job)
             outcome, note = decide(snow, order, record)
+            for delay in RECHECK_DELAYS_S:
+                if outcome != "pending":
+                    break
+                progress(f"No ServiceNow decision yet; reading again in {delay} s.", job)
+                time.sleep(delay)
+                outcome, note = decide(snow, order)
     except ServiceNowError as err:
         return _deferred_failure(order, mode, err, settings, payload, job)
     return _apply_decision(order, outcome, note, msg, payload, job)

@@ -11,8 +11,8 @@ History. If no job can be queued, the calls are made inline as before.
 Bound twice:
   * "Order Submitted for Approval": the order is PENDING and ServiceNow becomes
     the approval system of record. The job opens the request and reads the
-    decision once: a request ServiceNow approves outright is approved, a
-    rejected one denied; anything still pending is picked up by the
+    decision right away and again five seconds later: a request ServiceNow
+    approves within that time is approved, a rejected one denied; anything still pending is picked up by the
     ServiceNow Request Approval Sync recurring job.
   * "Post-Order Approval": CloudBolt has just approved the order, by a group or
     environment auto-approval, by the owner being an approver (super admins

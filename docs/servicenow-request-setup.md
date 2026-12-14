@@ -6,7 +6,7 @@ CloudBolt stays the service catalog. Every order still produces a ServiceNow Req
 
 | CloudBolt event | Content | ServiceNow effect |
 |---|---|---|
-| Order submitted (pending) | HPA-i1x67v4h "Open on Submit" | A job opens the REQ + RITM, `cloudbolt_approval=pending`; the item's flow requests approval. The job reads the decision once, so a request ServiceNow approved while it was being opened proceeds without waiting for the poll |
+| Order submitted (pending) | HPA-i1x67v4h "Open on Submit" | A job opens the REQ + RITM, `cloudbolt_approval=pending`; the item's flow requests approval. The job reads the decision right away and again five seconds later, so a request ServiceNow approves within seconds (an auto-approval rule, a fast flow) proceeds without waiting for the poll |
 | Order approved in CloudBolt (auto-approval, super admin, approver click, or the sync job) | HPA-smbwmzj0 "Open on Approval" | With the wait pin on: order set back to Pending, then a job opens the RITM as pending if missing, reads the decision, and approves the order again, denies it, or leaves it Pending. With it off: the order proceeds and a job opens a record-only RITM with `cloudbolt_approval=approved` |
 | Every five minutes | RJB-do33f7f3 "Approval Sync" | Approval read on the RITM for catalog-path orders and on the REQ for Table API orders; CloudBolt order approved or denied to match; RITMs of orders cancelled in CloudBolt closed |
 | Order denied in CloudBolt | HPA-i8r5x2kc "Close on Denial" | RITM closed incomplete with the reason |
