@@ -92,7 +92,7 @@
             "label": "ServiceNow CI Definition",
             "name": "servicenow_ci_definition",
             "options": [
-                "{\"class\":\"cmdb_ci_resource_group\",\"identity\":{\"object_id\":\"{{ azure_resource_group_id }}\",\"name\":\"{{ azure_resource_group_name }}\"},\"depends_on\":[{\"class\":\"cmdb_ci_azure_datacenter\",\"identity\":{\"object_id\":\"{{ azure_resource_group_location }}\",\"region\":\"{{ azure_resource_group_location }}\"},\"relation\":\"Contains::Contained by\",\"side\":\"parent\",\"depends_on\":[{\"class\":\"cmdb_ci_cloud_service_account\",\"identity\":{\"object_id\":\"{{ cloud.account }}\",\"account_id\":\"{{ cloud.account }}\"},\"relation\":\"Hosted on::Hosts\",\"side\":\"child\"}]}],\"mode\":\"match_or_create\",\"create_parents\":false}"
+                "{\"class\":\"cmdb_ci_resource_group\",\"identity\":{\"object_id\":\"{{ azure_resource_group_id }}\",\"name\":\"{{ azure_resource_group_name }}\"},\"depends_on\":[{\"class\":\"cmdb_ci_azure_datacenter\",\"identity\":{\"object_id\":\"{{ azure_resource_group_location }}\",\"region\":\"{{ azure_resource_group_location }}\"},\"relation\":\"Contains::Contained by\",\"side\":\"parent\",\"depends_on\":[{\"class\":\"cmdb_ci_cloud_service_account\",\"identity\":{\"object_id\":\"{{ cloud.account }}\",\"account_id\":\"{{ cloud.account }}\",\"datacenter_type\":\"cmdb_ci_azure_datacenter\"},\"relation\":\"Hosted on::Hosts\",\"side\":\"child\"}]}],\"mode\":\"match_or_create\",\"create_parents\":false}"
             ],
             "placeholder": null,
             "relevant_osfamilies": [],
