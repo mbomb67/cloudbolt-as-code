@@ -708,13 +708,21 @@ def check_relations(response, payload, what):
 
 
 def _raise_on_errors(items, payload, what):
-    for item in items:
-        if item["errors"] or item["operation"] == "DELETE":
-            ident = json.dumps(payload["items"][item["index"]]["values"], sort_keys=True)
-            detail = "; ".join(item["errors"]) or "operation DELETE"
-            raise snr.ServiceNowError(
-                f"ServiceNow IRE {what} reported an error for {item['class']} {ident}: {detail}"
-            )
+    """
+    Raise one error that lists every item ServiceNow refused. IRE marks the
+    other items of a failed payload ABANDONED, so the items with a real error
+    come first: the ABANDONED ones only say that something else went wrong.
+    """
+    failed = [item for item in items if item["errors"] or item["operation"] == "DELETE"]
+    if not failed:
+        return
+    failed.sort(key=lambda item: all("ABANDONED" in error.upper() for error in item["errors"]) if item["errors"] else False)
+    lines = []
+    for item in failed:
+        ident = json.dumps(payload["items"][item["index"]]["values"], sort_keys=True)
+        detail = "; ".join(item["errors"]) or "operation DELETE"
+        lines.append(f"item {item['index']} {item['class']} {ident}: {detail}")
+    raise snr.ServiceNowError(f"ServiceNow IRE {what} refused the payload. " + " | ".join(lines))
 
 
 def _would_insert(item):
