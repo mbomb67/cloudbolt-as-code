@@ -143,8 +143,12 @@ Run **Register in ServiceNow CMDB** on a resource with **Dry Run** on (the defau
 
 - The `object_id` the connectors write: ServiceNow's documentation does not say whether it is the ARN, the resource ID or the name, and the definitions above assume the cloud resource ID (Azure resource group), the cluster ARN in `cluster_resource_id` (EKS) and the region name for datacenters. Compare with a CI a connector created and adjust the template.
 - The `cmdb_rel_ci` field names used for server relationships (`parent`, `child`, `type`) and the `cmdb_rel_type` name format (`parent::child`).
+- A dry run does not run ServiceNow business rules. A parent CI that CloudBolt may create (`create_parents` true) needs every field your instance requires on insert, starting with `name` in its `values`: the stock Empty Name Check rule refuses a cloud service account without one.
+- ServiceNow does not write a payload all-or-nothing. When a parent CI is refused, the resource's own CI may already exist: CloudBolt stores it, ends the job with a warning that names the refused item, and creates the missing parent on the next run.
 - Whether your class needs a namespace or other dependent identification beyond `depends_on`. A dry run names what is missing: ServiceNow answers with the containment or hosting rule the payload must satisfy and with any mandatory field it lacks.
 - The name of the datacenter class's parent table (`cmdb_ci_logical_datacenter` or `cmdb_ci_logical_data_center`).
+
+Verified on a CloudBolt 2026.3 appliance against a ServiceNow instance with no cloud connector (2026-12-15): on a discovered Azure resource group, the dry run reported the missing datacenter and wrote nothing; with `create_parents` on, the resource group, its datacenter and the cloud service account were created and the four fields stored on the resource; a re-run matched the CI and wrote nothing. Not yet run: matching a connector's CI, server relationships, and the EKS definition.
 
 ## Verify on your instance
 
