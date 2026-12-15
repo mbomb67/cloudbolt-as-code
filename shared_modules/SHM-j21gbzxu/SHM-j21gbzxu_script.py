@@ -683,28 +683,49 @@ def read_items(response, payload):
     return items
 
 
-def check_relations(response, payload, what):
+def relation_problems(response, payload):
     """
-    Raise when result.relations[] reports errors or an INSERT_AS_ operation
-    (INSERT_AS_INCOMPLETE / INSERT_AS_PARTIAL: ServiceNow kept the relation
-    aside because an end was not identified). The relation type is named in the
-    message. Docs: c_IdentifyReconcileAPI.html.
+    Describe every relation in result.relations[] that has errors or an
+    INSERT_AS_ operation (INSERT_AS_INCOMPLETE / INSERT_AS_PARTIAL: ServiceNow
+    kept the relation aside because an end was not identified). The relation
+    type is named. Docs: c_IdentifyReconcileAPI.html.
     """
     sent = payload["relations"]
     if not sent:
-        return
+        return []
     rows = response.get("relations") if isinstance(response, dict) else None
     paired = _pair_rows(rows, len(sent), "relations")
+    problems = []
     for index, relation in enumerate(sent):
         row = paired[index]
         operation = (row.get("operation") or "").upper()
         errors = _item_errors(row)
         if errors or operation.startswith("INSERT_AS_"):
             detail = "; ".join(errors) or f"operation {operation}"
-            raise snr.ServiceNowError(
-                f"ServiceNow IRE {what} could not record the '{relation['type']}' relationship "
-                f"between items {relation['parent']} and {relation['child']}: {detail}"
+            problems.append(
+                f"relationship '{relation['type']}' between items {relation['parent']} and "
+                f"{relation['child']}: {detail}"
             )
+    return problems
+
+
+def check_relations(response, payload, what):
+    """Raise when relation_problems finds any (used by the dry run)."""
+    problems = relation_problems(response, payload)
+    if problems:
+        raise snr.ServiceNowError(f"ServiceNow IRE {what} could not record the " + " | ".join(problems))
+
+
+def failed_item_lines(items, payload):
+    """One text line per refused item, real errors before ABANDONED ones; empty when none failed."""
+    failed = [item for item in items if item["errors"] or item["operation"] == "DELETE"]
+    failed.sort(key=lambda item: all("ABANDONED" in error.upper() for error in item["errors"]) if item["errors"] else False)
+    lines = []
+    for item in failed:
+        ident = json.dumps(payload["items"][item["index"]]["values"], sort_keys=True)
+        detail = "; ".join(item["errors"]) or "operation DELETE"
+        lines.append(f"item {item['index']} {item['class']} {ident}: {detail}")
+    return lines
 
 
 def _raise_on_errors(items, payload, what):
@@ -713,16 +734,9 @@ def _raise_on_errors(items, payload, what):
     other items of a failed payload ABANDONED, so the items with a real error
     come first: the ABANDONED ones only say that something else went wrong.
     """
-    failed = [item for item in items if item["errors"] or item["operation"] == "DELETE"]
-    if not failed:
-        return
-    failed.sort(key=lambda item: all("ABANDONED" in error.upper() for error in item["errors"]) if item["errors"] else False)
-    lines = []
-    for item in failed:
-        ident = json.dumps(payload["items"][item["index"]]["values"], sort_keys=True)
-        detail = "; ".join(item["errors"]) or "operation DELETE"
-        lines.append(f"item {item['index']} {item['class']} {ident}: {detail}")
-    raise snr.ServiceNowError(f"ServiceNow IRE {what} refused the payload. " + " | ".join(lines))
+    lines = failed_item_lines(items, payload)
+    if lines:
+        raise snr.ServiceNowError(f"ServiceNow IRE {what} refused the payload. " + " | ".join(lines))
 
 
 def _would_insert(item):
@@ -783,6 +797,32 @@ def _stored(resource, name):
 def _ci_exists(snow, class_name, sys_id):
     rows = snow.query(class_name, f"sys_id={sys_id}", fields=("sys_id",), limit=1)
     return bool(rows)
+
+
+def _source_text(value):
+    """Plain text of a field value that may arrive as a string or as a value/display_value object."""
+    if isinstance(value, dict):
+        return [str(value.get("value") or ""), str(value.get("display_value") or "")]
+    return [str(value or "")]
+
+
+def _origin_for_existing(snow, resource, class_name, sys_id, data_source):
+    """
+    Origin for a CI that already existed. An origin already stored on the
+    resource is kept by _store_ci. Otherwise a CI whose discovery_source is the
+    CloudBolt data source was written by CloudBolt earlier (created), any other
+    source means matched. discovery_source is a cmdb_ci base field (class
+    docs: class-cloud.html lists the cloud classes that inherit it; the field
+    itself is unconfirmed on those pages). Read before any commit: IRE updates
+    discovery_source on every write.
+    """
+    if _stored(resource, CF_CI_ORIGIN):
+        return ORIGIN_MATCHED
+    rows = snow.query(class_name, f"sys_id={sys_id}", fields=("sys_id", DISCOVERY_SOURCE_FIELD), limit=1)
+    texts = _source_text(rows[0].get(DISCOVERY_SOURCE_FIELD)) if rows else []
+    if any(t.strip().lower() == data_source.lower() for t in texts):
+        return ORIGIN_CREATED
+    return ORIGIN_MATCHED
 
 
 def _store_ci(snow, resource, class_name, sys_id, origin):
@@ -957,36 +997,58 @@ def ensure_resource_ci(snow, resource, dry_run=False, job=None, data_source=DEFA
         status = "would_create" if _would_insert(own) else "would_match"
         return _result(status, f"Dry run: IRE would {'insert' if _would_insert(own) else 'match'} {_describe(payload, 0)}.",
                        definition, own["sys_id"], payload, response)
-    if not _would_insert(own) and own["sys_id"] and not definition["update_matched"]:
-        return _match_only_write(snow, resource, definition, payload, response, own["sys_id"])
-    return _commit(snow, resource, definition, payload, data_source)
+    origin = ORIGIN_CREATED
+    if not _would_insert(own) and own["sys_id"]:
+        origin = _origin_for_existing(snow, resource, definition["class"], own["sys_id"], data_source)
+        everything_exists = not any(_would_insert(i) for i in items)
+        if everything_exists and not definition["update_matched"]:
+            return _match_only_write(snow, resource, definition, payload, response, own["sys_id"], origin)
+    return _commit(snow, resource, definition, payload, data_source, origin)
 
 
-def _finish(snow, resource, definition, sys_id, origin, status, text, payload, response):
+def _finish(snow, resource, definition, sys_id, origin, status, text, payload, response, notes=None):
     """Store the CI on the resource, add server relationships and build the result."""
     _store_ci(snow, resource, definition["class"], sys_id, origin)
-    relationships, warnings = [], []
+    relationships, warnings = [], list(notes or [])
     if definition["servers"]:
-        relationships, warnings = _server_relationships(snow, resource, sys_id, definition["servers"]["relation"])
+        relationships, more = _server_relationships(snow, resource, sys_id, definition["servers"]["relation"])
+        warnings += more
     message = text + _relationship_note(relationships) + "".join(f" Warning: {w}" for w in warnings)
     return _result(status, message, definition, sys_id, payload, response, relationships, warnings)
 
 
-def _match_only_write(snow, resource, definition, payload, response, sys_id):
+def _match_only_write(snow, resource, definition, payload, response, sys_id, origin=ORIGIN_MATCHED):
     """The CI exists and update_matched is false: record it on the resource, write nothing to the CI."""
     text = f"Matched {_describe(payload, 0)} (sys_id {sys_id}); nothing was written to the CI."
-    return _finish(snow, resource, definition, sys_id, ORIGIN_MATCHED, "matched", text, payload, response)
+    return _finish(snow, resource, definition, sys_id, origin, "matched", text, payload, response)
 
 
-def _commit(snow, resource, definition, payload, data_source):
+def _commit_warnings(items, response, payload):
+    """Everything in a commit response other than item 0 that ServiceNow refused, as warning texts."""
+    notes = ["ServiceNow IRE did not write " + line for line in failed_item_lines(items[1:], payload)]
+    try:
+        notes += ["ServiceNow IRE did not record the " + line for line in relation_problems(response, payload)]
+    except snr.ServiceNowError as err:
+        notes.append(str(err))
+    return notes
+
+
+def _commit(snow, resource, definition, payload, data_source, origin=ORIGIN_CREATED):
+    """
+    IRE commits item by item, not atomically: item 0 can be written while a
+    parent fails. Item 0 is therefore stored on the resource before anything
+    else is judged; failures of other items and relations come back as warnings.
+    """
     response = _ire(snow, IRE_PATH, payload, data_source)
     items = read_items(response, payload)
-    _raise_on_errors(items, payload, "commit")
-    check_relations(response, payload, "commit")
     own = items[0]
+    own_lines = failed_item_lines([own], payload)
+    if own_lines:
+        raise snr.ServiceNowError("ServiceNow IRE commit refused the payload. " + " | ".join(own_lines))
     if not own["sys_id"]:
         raise snr.ServiceNowError(f"ServiceNow IRE returned no sys_id for {_describe(payload, 0)}.")
     created = own["operation"] == OP_INSERT
+    _store_ci(snow, resource, definition["class"], own["sys_id"], ORIGIN_CREATED if created else origin)
     if created:
         status, verb = "created", "Created"
     elif own["operation"] in OP_UPDATES:
@@ -994,8 +1056,9 @@ def _commit(snow, resource, definition, payload, data_source):
     else:
         status, verb = "matched", "Matched"
     text = f"{verb} {_describe(payload, 0)} (sys_id {own['sys_id']})."
-    origin = ORIGIN_CREATED if created else ORIGIN_MATCHED
-    return _finish(snow, resource, definition, own["sys_id"], origin, status, text, payload, response)
+    notes = _commit_warnings(items, response, payload)
+    final_origin = ORIGIN_CREATED if created else origin
+    return _finish(snow, resource, definition, own["sys_id"], final_origin, status, text, payload, response, notes)
 
 
 def resolve_ci(snow, obj, create=True, job=None):
