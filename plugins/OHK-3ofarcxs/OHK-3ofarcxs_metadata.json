@@ -1,0 +1,12 @@
+{
+    "dependencies": {},
+    "description": "Estimates an EKS cluster's control-plane cost on the AWS EKS order form, including the extended-support fee for a Kubernetes version past standard support.",
+    "id": "OHK-3ofarcxs",
+    "max_retries": 0,
+    "name": "Estimate EKS Cluster Rate",
+    "resource_technologies": [],
+    "script_filename": "OHK-3ofarcxs_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
