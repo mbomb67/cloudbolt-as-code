@@ -50,42 +50,53 @@ def _hours_per_rate_unit():
     return (Decimal(1) / hourly_rate(Decimal(1))).quantize(Decimal("1"))
 
 
+def _version_statuses(env):
+    """
+    {Kubernetes version: support status} for every version EKS lists in the
+    environment's region, the same paged call as the Kubernetes Version list
+    on the order form (Deploy EKS Cluster's list_available_cluster_versions).
+    https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeClusterVersions.html
+    """
+    client = env.resource_handler.cast().get_boto3_client(env.aws_region, "eks")
+    statuses = {}
+    token = None
+    while True:
+        params = {"clusterType": "eks", "includeAll": True}
+        if token:
+            params["nextToken"] = token
+        page = client.describe_cluster_versions(**params)
+        for item in page.get("clusterVersions", []):
+            raw = item.get("versionStatus") or item.get("status") or ""
+            if item.get("clusterVersion") and raw:
+                statuses[str(item["clusterVersion"])] = str(raw).upper().replace("-", "_")
+        token = page.get("nextToken")
+        if not token:
+            break
+    return statuses
+
+
 def _version_status(env_id, version):
     """
     EKS's support status for a Kubernetes version in the environment's region
     (STANDARD_SUPPORT, EXTENDED_SUPPORT or UNSUPPORTED), or None when it cannot
-    be read. Kept in CloudBolt's cache for a day.
-    https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeClusterVersions.html
+    be read. The region's statuses are kept in CloudBolt's cache for a day.
     """
     from django.core.cache import cache
 
     env = Environment.objects.get(id=int(env_id))
-    key = f"eks_version_status:{env.aws_region}:{version}"
+    key = f"eks_version_statuses:{env.aws_region}"
     try:
-        cached = cache.get(key)
+        statuses = cache.get(key)
     except Exception:  # noqa: BLE001 - a cache outage must not stop the estimate
-        cached = None
-    if cached:
-        return cached
-
-    rh = env.resource_handler.cast()
-    client = rh.get_boto3_client(env.aws_region, "eks")
-    page = client.describe_cluster_versions(
-        clusterType="eks", clusterVersions=[version], includeAll=True
-    )
-    status = None
-    for item in page.get("clusterVersions", []):
-        if item.get("clusterVersion") != version:
-            continue
-        raw = item.get("versionStatus") or item.get("status") or ""
-        status = str(raw).upper().replace("-", "_") or None
-        break
-    if status:
-        try:
-            cache.set(key, status, STATUS_CACHE_SECONDS)
-        except Exception:  # noqa: BLE001
-            pass
-    return status
+        statuses = None
+    if not statuses:
+        statuses = _version_statuses(env)
+        if statuses:
+            try:
+                cache.set(key, statuses, STATUS_CACHE_SECONDS)
+            except Exception:  # noqa: BLE001
+                pass
+    return statuses.get(str(version))
 
 
 def compute_rate(group, cfvs, pcvss, static_rate=None, **kwargs):
