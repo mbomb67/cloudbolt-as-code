@@ -1,0 +1,84 @@
+{
+    "action_input_default_values": [
+        {
+            "label": "Dry Run",
+            "name": "dry_run_a5301",
+            "value": "True"
+        },
+        {
+            "label": "ServiceNow Connection Name",
+            "name": "servicenow_connection_name_a5301",
+            "value": "ServiceNow"
+        }
+    ],
+    "action_inputs": [
+        {
+            "allow-multiple": false,
+            "available-all-servers": false,
+            "description": "ConnectionInfo or Admin > ITSM integration holding the ServiceNow host and integration user; when nothing matches, the ServiceNow ITSM integration is used.",
+            "field-dependency-controlling-set": [],
+            "field-dependency-dependent-set": [],
+            "global-options": [],
+            "hide-if-default-value": false,
+            "id": "CF-9uwj4yiv",
+            "label": "ServiceNow Connection Name",
+            "name": "servicenow_connection_name",
+            "placeholder": "ServiceNow",
+            "relevant-osfamilies": [],
+            "required": false,
+            "show-as-attribute": false,
+            "show-on-servers": false,
+            "type": "STR",
+            "value-pattern-string": null
+        },
+        {
+            "allow-multiple": false,
+            "available-all-servers": false,
+            "description": "Preview only: ask ServiceNow what it would do and write nothing. Turn off to create or match the CI.",
+            "field-dependency-controlling-set": [],
+            "field-dependency-dependent-set": [],
+            "global-options": [],
+            "hide-if-default-value": false,
+            "id": "CF-wbipdl81",
+            "label": "Dry Run",
+            "name": "dry_run",
+            "placeholder": null,
+            "relevant-osfamilies": [],
+            "required": true,
+            "show-as-attribute": false,
+            "show-on-servers": false,
+            "type": "BOOL",
+            "value-pattern-string": null
+        }
+    ],
+    "allow_scheduling": false,
+    "always_allow_to_run": false,
+    "auto_submit_order": false,
+    "dangerous": false,
+    "dependencies": {
+        "displayCondition": "plugins/OHK-et14crsx",
+        "hook": "plugins/OHK-l3zwgx5b"
+    },
+    "description": "Registers this resource as a CI in the ServiceNow CMDB from its blueprint's CI definition; Dry Run previews without writing.",
+    "dialog_message": "Dry Run previews what ServiceNow would do and writes nothing. Turn it off to create or match the CI.",
+    "dialog_title_template": "",
+    "enabled": true,
+    "extra_classes": "fas fa-sitemap",
+    "hide_from_mcp": false,
+    "id": "RSA-53qpip0r",
+    "is_synchronous": false,
+    "label": "Register in ServiceNow CMDB",
+    "last_updated": null,
+    "list_view_visible": false,
+    "mcp_destructive_hint": null,
+    "mcp_idempotent_hint": null,
+    "mcp_open_world_hint": null,
+    "mcp_read_only_hint": null,
+    "mcp_tool_description": "",
+    "mcp_tool_name": "",
+    "mcp_tool_title": "",
+    "new_tab_url": null,
+    "requires_approval": false,
+    "sequence": null,
+    "submit_button_label": ""
+}

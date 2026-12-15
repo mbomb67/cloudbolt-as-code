@@ -1,0 +1,16 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-j21gbzxu"
+        ]
+    },
+    "description": "Shows the Register in ServiceNow CMDB action only on resources whose blueprint has a CI definition.",
+    "id": "OHK-et14crsx",
+    "max_retries": 0,
+    "name": "Show If Blueprint Has ServiceNow CI Definition",
+    "resource_technologies": [],
+    "script_filename": "OHK-et14crsx_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}

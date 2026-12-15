@@ -1,0 +1,12 @@
+{
+    "description": "Registers CloudBolt resources as ServiceNow CMDB CIs through the Identification and Reconciliation Engine, driven by a per-blueprint CI definition.",
+    "id": "SHM-j21gbzxu",
+    "label": "ServiceNow CMDB",
+    "max_retries": 0,
+    "module_name": "servicenow_cmdb",
+    "name": "servicenow_cmdb",
+    "resource_technologies": [],
+    "script_filename": "SHM-j21gbzxu_script.py",
+    "shared": true,
+    "type": "Shared Module"
+}
