@@ -99,7 +99,13 @@ Each value is a Django template. Available: `resource`, `blueprint`, `group`, `o
   "depends_on": [
     {"class": "cmdb_ci_aws_datacenter",
      "identity": {"object_id": "{{ cloud.region }}", "region": "{{ cloud.region }}"},
-     "relation": "Hosted on::Hosts", "side": "child"}
+     "relation": "Hosted on::Hosts", "side": "child",
+     "depends_on": [
+       {"class": "cmdb_ci_cloud_service_account",
+        "identity": {"object_id": "{{ cloud.account }}", "account_id": "{{ cloud.account }}",
+                     "datacenter_type": "cmdb_ci_aws_datacenter"},
+        "relation": "Hosted on::Hosts", "side": "child"}
+     ]}
   ],
   "servers": {"relation": "Depends on::Used by"},
   "mode": "match_or_create",
@@ -113,7 +119,7 @@ Each value is a Django template. Available: `resource`, `blueprint`, `group`, `o
 | `class` | CMDB table of the resource's CI. Required. |
 | `identity` | Fields ServiceNow identifies the CI on. Required. |
 | `values` | Other fields to set. Empty renders are dropped. |
-| `depends_on` | CIs the resource hangs off, sent in the same payload. `side` is where that CI sits: `parent` for "datacenter Contains resource", `child` for "resource Hosted on datacenter". An entry with `resource` instead of `class` points at another CloudBolt resource, which is registered first. |
+| `depends_on` | CIs the resource hangs off, sent in the same payload. `side` is where that CI sits: `parent` for "datacenter Contains resource", `child` for "resource Hosted on datacenter". An entry may nest one more `depends_on` level: ServiceNow refuses a cloud datacenter that is not Hosted on its cloud service account, and `datacenter_type` is mandatory on that class. An entry with `resource` instead of `class` points at another CloudBolt resource, whose CI is identified with its own blueprint's definition. |
 | `servers` | Relationship from the resource CI to the CI of each active server of the resource. Omit for none. |
 | `mode` | `match_or_create` (default) or `match_only`. |
 | `create_parents` | `false` (default): when a `depends_on` CI does not exist, write nothing and say which one is missing. |
@@ -137,7 +143,7 @@ Run **Register in ServiceNow CMDB** on a resource with **Dry Run** on (the defau
 
 - The `object_id` the connectors write: ServiceNow's documentation does not say whether it is the ARN, the resource ID or the name, and the definitions above assume the cloud resource ID (Azure resource group), the cluster ARN in `cluster_resource_id` (EKS) and the region name for datacenters. Compare with a CI a connector created and adjust the template.
 - The `cmdb_rel_ci` field names used for server relationships (`parent`, `child`, `type`) and the `cmdb_rel_type` name format (`parent::child`).
-- Whether your class needs a namespace or other dependent identification beyond `depends_on`.
+- Whether your class needs a namespace or other dependent identification beyond `depends_on`. A dry run names what is missing: ServiceNow answers with the containment or hosting rule the payload must satisfy and with any mandatory field it lacks.
 - The name of the datacenter class's parent table (`cmdb_ci_logical_datacenter` or `cmdb_ci_logical_data_center`).
 
 ## Verify on your instance
