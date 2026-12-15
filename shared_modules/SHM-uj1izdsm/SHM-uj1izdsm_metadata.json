@@ -5,7 +5,7 @@
             "shared_modules/SHM-tcmqzxko"
         ]
     },
-    "description": "Creates, scales and power-schedules managed node groups on AWS EKS clusters, honouring each node group's always-on policy and recording what the schedule saves, and records them as cluster sub-resources, for the AWS EKS blueprint.",
+    "description": "Creates, scales and power-schedules managed node groups on AWS EKS clusters, honouring each node group's always-on policy and recording what the schedule saves, records them as cluster sub-resources, and prices node groups for order-form estimates, for the AWS EKS blueprint.",
     "id": "SHM-uj1izdsm",
     "label": "EKS Node Groups",
     "max_retries": 0,

@@ -1,0 +1,16 @@
+{
+    "dependencies": {
+        "sharedModules": [
+            "shared_modules/SHM-uj1izdsm"
+        ]
+    },
+    "description": "Estimates the first EKS node group's monthly cost on the AWS EKS order form from the instance type's on-demand list price, the desired node count and the root volume size.",
+    "id": "OHK-6bwmr2z0",
+    "max_retries": 0,
+    "name": "Estimate EKS Node Group Rate",
+    "resource_technologies": [],
+    "script_filename": "OHK-6bwmr2z0_script.py",
+    "shared": false,
+    "target_os_families": [],
+    "type": "CloudBolt Plug-in"
+}
