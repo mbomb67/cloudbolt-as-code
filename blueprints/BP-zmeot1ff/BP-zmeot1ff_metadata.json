@@ -77,6 +77,32 @@
     ],
     "metadata_version": "2026.1.0",
     "name": "Azure Resource Group",
+    "parameters": [
+        {
+            "allow_multiple": false,
+            "available_all_servers": false,
+            "constraints": "Unconstrained",
+            "description": "JSON document that tells the ServiceNow CMDB integration which CI class and identity fields to register for each resource this blueprint creates, pinned as this parameter's only option.",
+            "destination": "Resource",
+            "field_dependency_controlling_set": [],
+            "field_dependency_dependent_set": [],
+            "gen_options_hooks": [],
+            "global_options": [],
+            "id": "CF-8lwdzip3",
+            "label": "ServiceNow CI Definition",
+            "name": "servicenow_ci_definition",
+            "options": [
+                "{\"class\":\"cmdb_ci_resource_group\",\"identity\":{\"object_id\":\"{{ azure_resource_group_id }}\",\"name\":\"{{ azure_resource_group_name }}\"},\"depends_on\":[{\"class\":\"cmdb_ci_azure_datacenter\",\"identity\":{\"object_id\":\"{{ azure_resource_group_location }}\",\"region\":\"{{ azure_resource_group_location }}\"},\"relation\":\"Contains::Contained by\",\"side\":\"parent\",\"values\":{\"name\":\"{{ azure_resource_group_location }}\"},\"depends_on\":[{\"class\":\"cmdb_ci_cloud_service_account\",\"identity\":{\"object_id\":\"{{ cloud.account }}\",\"account_id\":\"{{ cloud.account }}\",\"datacenter_type\":\"cmdb_ci_azure_datacenter\"},\"relation\":\"Hosted on::Hosts\",\"side\":\"child\",\"values\":{\"name\":\"{{ handler.name }}\"}}]}],\"mode\":\"match_or_create\",\"create_parents\":false}"
+            ],
+            "placeholder": null,
+            "relevant_osfamilies": [],
+            "required": true,
+            "show_as_attribute": false,
+            "show_on_servers": false,
+            "type": "TXT",
+            "value_pattern_string": null
+        }
+    ],
     "resource_name_template": null,
     "resource_type": {
         "icon": "fas fa-layer-group",

@@ -813,4 +813,30 @@
 <update_set display_value=""/>
 <view/>
 </sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_choice_e58d72c8757b87b501ee3034762482bb</name>
+<payload>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&lt;record_update table="sys_choice"&gt;&lt;sys_choice action="INSERT_OR_UPDATE"&gt;&lt;dependent_value/&gt;&lt;element&gt;discovery_source&lt;/element&gt;&lt;hint/&gt;&lt;inactive&gt;false&lt;/inactive&gt;&lt;label&gt;CloudBolt&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;cmdb_ci&lt;/name&gt;&lt;sequence/&gt;&lt;synonyms/&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2026-12-15 10:00:00&lt;/sys_created_on&gt;&lt;sys_id&gt;e58d72c8757b87b501ee3034762482bb&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2026-12-15 10:00:00&lt;/sys_updated_on&gt;&lt;value&gt;CloudBolt&lt;/value&gt;&lt;/sys_choice&gt;&lt;/record_update&gt;</payload>
+<payload_hash>-186346962</payload_hash>
+<remote_update_set display_value="CloudBolt Automation Request">6d8ad3ef3b7fcf50421a9bdc73e45a43</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2026-12-15 10:00:00</sys_created_on>
+<sys_id>ba87b79bdaf7c56a001869b49777212b</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a13a351cdd0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2026-12-15 10:00:00</sys_updated_on>
+<table/>
+<target_name>CloudBolt</target_name>
+<type>Choice</type>
+<update_domain>global</update_domain>
+<update_guid>6a0f2f12a78b1345627dfca7fe2ca2eb</update_guid>
+<update_guid_history>6a0f2f12a78b1345627dfca7fe2ca2eb:-186346962</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
 </unload>

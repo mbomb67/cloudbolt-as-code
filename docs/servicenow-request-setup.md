@@ -79,7 +79,76 @@ Leave `servicenow_catalog_item_sys_id` empty. The action inserts `sc_request` an
 5. If the ServiceNow integration under Admin > ServiceNow has its "order" hook enabled, disable it; otherwise each order also creates a bare `sc_request`.
 6. Keep CloudBolt's CMDB integration (Post-Provision CI creation) enabled. Close on Completion finds each server's CI by `serial_number` or `asset_tag` equal to the resource handler's VM id, falling back to the hostname.
 
-Resources that are not servers (buckets, clusters) are attached to the RITM only when something sets the custom field `servicenow_ci_sys_id` on the resource. Blueprints that create their own CIs can do so in their build plugin.
+Resources that are not servers (buckets, clusters) are attached to the RITM when the custom field `servicenow_ci_sys_id` is set on the resource; see [CIs for resources](#cis-for-resources).
+
+## CIs for resources
+
+A resource gets a CI only when its blueprint carries a CI definition: the blueprint parameter `servicenow_ci_definition`, one hidden option holding JSON. A blueprint without one is never touched. The Azure Resource Group (`BP-zmeot1ff`) and AWS EKS (`BP-r5apcf7e`) blueprints ship one. The action **Register in ServiceNow CMDB** (`RSA-53qpip0r`, shown only on resources whose blueprint has a definition) registers one resource by hand; the order hook and a nightly reconcile job come later. A resource found by discovery is matched, created or skipped as the definition's `discovered` key says.
+
+CloudBolt writes through ServiceNow's Identification and Reconciliation Engine (IRE), not the Table API, with data source `CloudBolt`. IRE matches an existing CI (for example the one a cloud connector created) or inserts one, and stores `servicenow_ci_sys_id`, `servicenow_ci_class`, `servicenow_ci_origin` (`matched` or `created`) and the link `servicenow_ci_link` on the resource.
+
+### The definition
+
+Each value is a Django template. Available: `resource`, `blueprint`, `group`, `owner`, `job`, the resource's attributes by name, `environment`, `handler`, and `cloud.account` and `cloud.region`. An identity field that renders empty is an error.
+
+```json
+{
+  "class": "cmdb_ci_kubernetes_cluster",
+  "identity": {"name": "{{ eks_cluster_name }}", "cluster_resource_id": "{{ arn }}"},
+  "values": {"short_description": "EKS cluster {{ eks_cluster_name }}"},
+  "depends_on": [
+    {"class": "cmdb_ci_aws_datacenter",
+     "identity": {"object_id": "{{ cloud.region }}", "region": "{{ cloud.region }}"},
+     "relation": "Hosted on::Hosts", "side": "child",
+     "depends_on": [
+       {"class": "cmdb_ci_cloud_service_account",
+        "identity": {"object_id": "{{ cloud.account }}", "account_id": "{{ cloud.account }}",
+                     "datacenter_type": "cmdb_ci_aws_datacenter"},
+        "relation": "Hosted on::Hosts", "side": "child"}
+     ]}
+  ],
+  "servers": {"relation": "Depends on::Used by"},
+  "mode": "match_or_create",
+  "create_parents": false,
+  "discovered": "match_or_create"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `class` | CMDB table of the resource's CI. Required. |
+| `identity` | Fields ServiceNow identifies the CI on. Required. |
+| `values` | Other fields to set. Empty renders are dropped. |
+| `depends_on` | CIs the resource hangs off, sent in the same payload. `side` is where that CI sits: `parent` for "datacenter Contains resource", `child` for "resource Hosted on datacenter". An entry may nest one more `depends_on` level: ServiceNow refuses a cloud datacenter that is not Hosted on its cloud service account, and `datacenter_type` is mandatory on that class. An entry with `resource` instead of `class` points at another CloudBolt resource, whose CI is identified with its own blueprint's definition. |
+| `servers` | Relationship from the resource CI to the CI of each active server of the resource. Omit for none. |
+| `mode` | `match_or_create` (default) or `match_only`. |
+| `create_parents` | `false` (default): when a `depends_on` CI does not exist, write nothing and say which one is missing. |
+| `discovered` | `match_or_create` (default), `match_only` or `skip`, used instead of `mode` for a resource found by discovery. |
+| `update_matched` | `false` (default): when ServiceNow already has the CI, CloudBolt stores its sys_id and writes nothing to it. `true` sends the identity and `values` fields as an update. |
+| `resource_type` | CloudBolt resource type name (for example `kubernetes_cluster`). The definition and the action apply only to resources of that type; leave it out when the blueprint creates one type of resource. |
+
+Unknown keys are rejected. `depends_on` CIs are sent with their identity fields only, so ServiceNow can find them, unless `create_parents` is true. A registration that is skipped (missing parent, `match_only` with no match, `skip`) ends the job with a warning, not a failure. To use a definition on another blueprint, add the parameter (type Multi-line Text, destination Resource, required, one option, not shown as an attribute) and use the identity fields the class needs.
+
+### Try it
+
+Run **Register in ServiceNow CMDB** on a resource with **Dry Run** on (the default). The job log shows the payload and what IRE would do: match an existing CI, insert one, or stop because a parent is missing. Nothing is written. Turn Dry Run off to register the CI.
+
+### ServiceNow prerequisites
+
+- Import the update set in [examples/servicenow](examples/servicenow/README.md); it adds `CloudBolt` as a choice of **Discovery source** on `cmdb_ci`. IRE rejects a data source that is not a choice there.
+- Add a reconciliation rule that ranks the cloud connectors (the Service Graph Connectors for AWS and Azure) above `CloudBolt`, so CloudBolt never overwrites what the connector reports; a source with no rule has the lowest priority.
+- The integration user needs the `itil` role.
+
+### Verify on your instance
+
+- The `object_id` the connectors write: ServiceNow's documentation does not say whether it is the ARN, the resource ID or the name, and the definitions above assume the cloud resource ID (Azure resource group), the cluster ARN in `cluster_resource_id` (EKS) and the region name for datacenters. Compare with a CI a connector created and adjust the template.
+- The `cmdb_rel_ci` field names used for server relationships (`parent`, `child`, `type`) and the `cmdb_rel_type` name format (`parent::child`).
+- A dry run does not run ServiceNow business rules. A parent CI that CloudBolt may create (`create_parents` true) needs every field your instance requires on insert, starting with `name` in its `values`: the stock Empty Name Check rule refuses a cloud service account without one.
+- ServiceNow does not write a payload all-or-nothing. When a parent CI is refused, the resource's own CI may already exist: CloudBolt stores it, ends the job with a warning that names the refused item, and creates the missing parent on the next run.
+- Whether your class needs a namespace or other dependent identification beyond `depends_on`. A dry run names what is missing: ServiceNow answers with the containment or hosting rule the payload must satisfy and with any mandatory field it lacks.
+- The name of the datacenter class's parent table (`cmdb_ci_logical_datacenter` or `cmdb_ci_logical_data_center`).
+
+Verified on a CloudBolt 2026.3 appliance against a ServiceNow instance with no cloud connector (2026-12-15): on a discovered Azure resource group, the dry run reported the missing datacenter and wrote nothing; with `create_parents` on, the resource group, its datacenter and the cloud service account were created and the four fields stored on the resource; a re-run matched the CI and wrote nothing. Not yet run: matching a connector's CI, server relationships, and the EKS definition.
 
 ## Verify on your instance
 
