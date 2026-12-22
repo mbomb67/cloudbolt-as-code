@@ -1064,6 +1064,72 @@ def node_hourly_price(rh, region, instance_type, capacity_type="ON_DEMAND"):
     return (price, source) if price else (None, None)
 
 
+def ebs_gb_month_price(rh, region, volume_type="gp2"):
+    """
+    The price in USD of a GB-month of an EBS `volume_type` (gp2, gp3, ...) in
+    `region`, or None when AWS lists none. Looked up once a day per volume
+    type and kept in CloudBolt's cache; a failed lookup is retried after 15
+    minutes. Never raises. Needs pricing:GetProducts.
+    https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_pricing_GetProducts.html
+    The filter fields are the attribute names of the published EC2 price list:
+    https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json
+    """
+    from django.core.cache import cache
+
+    key = f"eks_ebs_price:{region}:{volume_type}"
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage must not stop a price lookup
+        cached = None
+    if cached is not None:
+        return cached if cached > 0 else None
+    price = None
+    try:
+        client = rh.get_boto3_client(PRICING_ENDPOINT_REGION, "pricing")
+        filters = [
+            {"Type": "TERM_MATCH", "Field": field, "Value": value}
+            for field, value in (
+                ("productFamily", "Storage"),
+                ("volumeApiName", volume_type),
+                ("regionCode", region),
+                ("locationType", "AWS Region"),
+            )
+        ]
+        page = client.get_products(
+            ServiceCode="AmazonEC2", Filters=filters, FormatVersion="aws_v1", MaxResults=100
+        )
+        prices = []
+        for raw in page.get("PriceList", []):
+            product = json.loads(raw) if isinstance(raw, str) else raw
+            usage = str(product.get("product", {}).get("attributes", {}).get("usagetype", ""))
+            # The usage type ends in VolumeUsage.<type>; this drops the
+            # Multi-AZ product, which shares the volumeApiName.
+            if not usage.endswith(f"VolumeUsage.{volume_type}"):
+                continue
+            for term in product.get("terms", {}).get("OnDemand", {}).values():
+                for dimension in term.get("priceDimensions", {}).values():
+                    if str(dimension.get("unit", "")).lower() != "gb-mo":
+                        continue
+                    try:
+                        value = float(dimension.get("pricePerUnit", {}).get(SAVINGS_CURRENCY))
+                    except (TypeError, ValueError):
+                        continue
+                    if value > 0:
+                        prices.append(value)
+        price = min(prices) if prices else None
+    except Exception as err:  # noqa: BLE001 - estimates are optional
+        logger.warning(f"no {volume_type} volume price in {region}: {err}")
+        price = None
+    try:
+        if price:
+            cache.set(key, price, PRICE_CACHE_SECONDS)
+        else:
+            cache.set(key, 0, PRICE_MISS_CACHE_SECONDS)
+    except Exception:  # noqa: BLE001
+        pass
+    return price
+
+
 def price_nodegroup(rh, region, nodegroup, overrides=None):
     """
     {"type", "rate", "source"} for one node of a node group as

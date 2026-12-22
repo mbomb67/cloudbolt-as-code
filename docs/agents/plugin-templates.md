@@ -967,6 +967,17 @@ def suggest_options(field, query=None, **kwargs):
     return [(value, label) for value, label in search(text)]
 ```
 
+### Rate hooks on build items
+
+A blueprint build item can have a rate hook: a "CloudBolt Plug-in" that defines `def compute_rate(group, cfvs, pcvss, static_rate=None, **kwargs)`. CloudBolt calls it on the order form each time one of that item's values changes, and on the order page.
+- `cfvs` holds only that item's own inputs as `CustomFieldValue` objects, with field names carrying an `_a<id>` suffix (`instance_type_a123`); read them with `cfv.field.name` and `cfv.value`. No environment is passed; `group` is a `Group`, its name, or None.
+- Return a number or a dict `{label: amount}`. The amount is the item's total in CloudBolt's global rate time unit (default month); `costs.utils.hourly_rate(Decimal(1))` converts to hourly.
+- It must never raise: an exception shows as an error on the order form. Catch everything and return a smaller estimate.
+- Wire it with `deployment_items[].dependencies.rate_hook` (`"plugins/OHK-..."`) and a `rate_action_name` equal to the plugin's name.
+- The values show on the order form and the order page, but they are not charged to rate quotas and do not reach `Resource.misc_rate`.
+
+Example: `plugins/OHK-6bwmr2z0` (Estimate EKS Node Group Rate).
+
 ## Custom Field Management
 
 ### Creating Custom Fields

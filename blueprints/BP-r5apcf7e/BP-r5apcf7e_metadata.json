@@ -6,7 +6,8 @@
             "action_name": "Deploy EKS Cluster",
             "continue_on_failure": false,
             "dependencies": {
-                "hook": "plugins/OHK-u4k6dg46"
+                "hook": "plugins/OHK-u4k6dg46",
+                "rate_hook": "plugins/OHK-3ofarcxs"
             },
             "deploy_seq": 1,
             "description": "",
@@ -16,6 +17,7 @@
             "name": "Deploy EKS Cluster",
             "parameter_defaults": [],
             "rate": null,
+            "rate_action_name": "Estimate EKS Cluster Rate",
             "run_on_scale_up": true,
             "show_on_order_form": true,
             "tier_type": "plugin"
@@ -24,7 +26,8 @@
             "action_name": "Create Node Group",
             "continue_on_failure": false,
             "dependencies": {
-                "hook": "plugins/OHK-c4gue79a"
+                "hook": "plugins/OHK-c4gue79a",
+                "rate_hook": "plugins/OHK-6bwmr2z0"
             },
             "deploy_seq": 2,
             "description": "Creates the cluster's first managed node group and waits until its nodes are Ready; a failed node group fails the order.",
@@ -65,6 +68,7 @@
                 }
             ],
             "rate": null,
+            "rate_action_name": "Estimate EKS Node Group Rate",
             "run_on_scale_up": true,
             "show_on_order_form": true,
             "tier_type": "plugin"
