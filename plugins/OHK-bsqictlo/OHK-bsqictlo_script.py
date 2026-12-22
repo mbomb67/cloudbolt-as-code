@@ -80,7 +80,10 @@ def _sync_pending(snow, approver, job):
 
         if value in approved:
             try:
-                order.approve(approver)
+                # ServiceNow has approved: the Open action at Post-Order
+                # Approval lets the order through instead of holding it again.
+                with snr.servicenow_approved(order):
+                    order.approve(approver)
             except CloudBoltException as err:
                 logger.warning(f"Order {order.id} approved in ServiceNow but CloudBolt refused: {err}")
                 counts["errors"] += 1
