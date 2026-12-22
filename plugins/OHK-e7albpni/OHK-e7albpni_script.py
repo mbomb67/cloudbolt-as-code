@@ -16,6 +16,8 @@ Discovery contract:
   - Every dict MUST include a "name" key.
   - RESOURCE_IDENTIFIER names the field carrying the cluster-native unique ID
     (the namespace UID).
+  - A Terminating project is not returned: the sync reactivates a Historical
+    resource it is handed, which would undo the project's teardown.
   - All other keys are the same openshift_project_* fields the build, teardown,
     and day-2 plugins use.
 
@@ -113,6 +115,11 @@ def discover_resources(**kwargs):
             meta = ns.get("metadata") or {}
             name, uid = meta.get("name"), meta.get("uid")
             if not name or not uid:
+                continue
+            # Returning a project that is on its way out would reactivate the
+            # resource its teardown just made Historical.
+            if (ns.get("status") or {}).get("phase") == "Terminating":
+                set_progress(f"Skipping '{name}' on '{rh.name}': it is being deleted.")
                 continue
             labels = meta.get("labels") or {}
             annotations = meta.get("annotations") or {}

@@ -34,9 +34,11 @@ dictionary) only when a GET of its own resource ID answers that it, its
 cluster, or its resource group does not exist (azure_aks.resource_gone).
 A namespace that is busy (any provisioning state but Succeeded), sits on a
 cluster that cannot be read, or cannot be checked returns its identifier
-alone, which changes nothing. A namespace still being created (PROV) is
-skipped, and one whose creation failed after Azure made it (PROVFAILED) is
-set back to Active. The sync reactivates a Historical namespace found again.
+alone, which changes nothing; a busy one that is already Historical is left
+out, because the sync reactivates any Historical resource it is handed. A
+namespace still being created (PROV) is skipped, and one whose creation
+failed after Azure made it (PROVFAILED) is set back to Active. The sync
+reactivates a Historical namespace found again.
 
 RBAC: discovery enumerates every AKS cluster; CloudBolt filters the returned
 resources by each user's access.
@@ -276,7 +278,9 @@ def discover_resources(**kwargs):
             reason = adoptable_namespace(item)
             if reason:
                 set_progress(f"Skipping '{name}' on '{cluster.name}': {reason}.")
-                if existing is not None:
+                # The sync reactivates a Historical resource it is handed, even by
+                # ID alone, which would undo the teardown of one still deleting.
+                if existing is not None and existing.lifecycle != "HISTORICAL":
                     discovered.append(_untouched(stored_id))
                 continue
             props = item.get("properties") or {}
