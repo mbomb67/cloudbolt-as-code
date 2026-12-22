@@ -26,6 +26,9 @@ Discovery contract (servicecatalog/models.py, ServiceBlueprint.sync_resources):
     (an unreachable cluster, an API error, a job still running on the
     resource) proves nothing, and the namespace is returned with its UID
     alone, which changes nothing.
+  - A Terminating namespace is not returned as found: that would reactivate
+    a resource its teardown already made Historical. One still Active in
+    CloudBolt stays Active until the namespace is proven gone.
   - "parent_resource_id" nests the namespace under its cluster resource and
     "group" hands it to the CloudBolt Group recorded in the namespace's
     cloudbolt.io/group-id annotation; both are Resource attributes CloudBolt
@@ -244,6 +247,11 @@ def discover_resources(**kwargs):
             meta = ns.get("metadata") or {}
             name, uid = meta.get("name"), meta.get("uid")
             if not name or not uid:
+                continue
+            # Returning a namespace that is on its way out would reactivate the
+            # resource its teardown just made Historical.
+            if (ns.get("status") or {}).get("phase") == "Terminating":
+                set_progress(f"Skipping '{name}' on '{cluster.name}': it is being deleted.")
                 continue
             labels = meta.get("labels") or {}
             annotations = meta.get("annotations") or {}
